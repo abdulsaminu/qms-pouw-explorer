@@ -38,6 +38,12 @@ importers:
 
   packages/qubo-engine: {}
 
+  packages/qubo-proxy:
+    dependencies:
+      '@qms-pouw/qms-data':
+        specifier: workspace:*
+        version: link:../qms-data
+
 packages:
 
   '@adraffy/ens-normalize@1.11.1':

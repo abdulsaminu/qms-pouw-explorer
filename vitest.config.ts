@@ -38,7 +38,10 @@ const rawFixtures = (): Plugin => ({
   },
 });
 
+/** Packages that run in Node and in the browser. */
 const packages = ["qms-data", "qubo-engine"] as const;
+/** Server-only packages: Node project only. */
+const serverPackages = ["qubo-proxy"] as const;
 
 const nodeProject = (name: string) => ({
   extends: true as const,
@@ -76,6 +79,6 @@ export default defineConfig({
   test: {
     globals: true,
     testTimeout: 60_000,
-    projects: packages.flatMap((p) => [nodeProject(p), browserProject(p)]),
+    projects: [...packages.flatMap((p) => [nodeProject(p), browserProject(p)]), ...serverPackages.map((p) => nodeProject(p))],
   },
 });

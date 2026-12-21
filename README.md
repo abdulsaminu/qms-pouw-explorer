@@ -12,12 +12,13 @@ An independent analytics and verification explorer for QMS Network Testnet 2 (ch
 |---|---|
 | `packages/qms-data` | API clients (RPC, Blockscout, QUBO metadata), zod schemas, normalisation into `PoUWBlock`, typed errors |
 | `packages/qubo-engine` | Dependency-free streaming parser, exact BigInt objective, structural checks and verification |
+| `packages/qubo-proxy` | Same-origin QUBO proxy (`Request → Response` handler): genesis-keyed routes, validation, stream-through gzip, caching headers, timeouts, concurrency and rate limits |
 
 ## Development
 
 ```sh
 pnpm install
-pnpm test            # Node.js
+pnpm test            # Node.js (all three packages)
 pnpm test:browser    # headless Chromium (set CHROME_PATH if Chrome is not at /usr/bin/google-chrome)
 pnpm typecheck
 ```
