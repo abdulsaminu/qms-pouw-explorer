@@ -23,6 +23,5 @@ export interface Provenance {
   note?: string;
 }
 
-export const PLACEHOLDER_NOTE =
-  "QMS notes that Testnet 2 reward amounts are testing parameters, not final tokenomics.";
+export const PLACEHOLDER_NOTE = "Testnet 2 reward values are placeholder testing parameters and carry no monetary value.";
 export const PENDING_NOTE = "QMS adds mining data 5–50 s after a block appears.";

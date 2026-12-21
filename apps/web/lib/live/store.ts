@@ -47,6 +47,8 @@ interface LiveState {
   resumedAtMs: number | null;
   /** Blockscout push socket; "disabled" when no socket URL is configured (stand-in). */
   socket: "disabled" | "connecting" | "open" | "closed";
+  /** Multi-tab role: only "leader" and "solo" tabs touch the network for polling and backfill. */
+  role: "solo" | "leader" | "follower";
   /** Incremented by "Check again"; the engine refetches the newest page. */
   refreshNonce: number;
   requestRefresh(): void;
@@ -74,6 +76,7 @@ export const useLive = create<LiveState>((set, get) => ({
   lastSyncMs: null,
   resumedAtMs: null,
   socket: "disabled",
+  role: "follower",
   refreshNonce: 0,
   requestRefresh: () => set({ refreshNonce: get().refreshNonce + 1 }),
 

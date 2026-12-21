@@ -77,7 +77,7 @@ export function useBlockDetail(height: number, initial?: BlockInitial | null, op
     finalized,
     finalityKnown: finalized != null,
     firstSeenMs: firstFetch,
-    fetched: { rpc: rpcQ.dataUpdatedAt || null, blockscout: bsQ.dataUpdatedAt || null, qubo: meta.data?.fetchedMs ?? null },
+    fetched: { finalized: fin.dataUpdatedAt || null, rpc: rpcQ.dataUpdatedAt || null, blockscout: bsQ.dataUpdatedAt || null, qubo: meta.data?.fetchedMs ?? null },
   };
 }
 export type BlockDetailData = ReturnType<typeof useBlockDetail>;

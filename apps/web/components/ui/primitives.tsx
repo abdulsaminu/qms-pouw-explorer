@@ -72,7 +72,7 @@ function ProvenanceBody({ p }: { p: Provenance }) {
       <div className="text-muted">
         field <span className="font-mono text-text">{p.field}</span> · {p.source}
       </div>
-      {p.fetchedMs ? <div className="text-muted">fetched {utc(Math.floor(p.fetchedMs / 1000))}</div> : null}
+      <div className="text-muted">{p.fetchedMs ? `retrieved ${utc(Math.floor(p.fetchedMs / 1000))}` : "retrieval time not recorded yet"}</div>
       <div className="text-muted">
         <span aria-hidden>{e.glyph}</span> {e.full}
       </div>

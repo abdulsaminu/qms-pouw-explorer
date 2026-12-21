@@ -9,7 +9,7 @@ import { useBlockDetail, type BlockDetailData, type BlockInitial } from "@/hooks
 import { describeError } from "@/lib/live/clients";
 import { formatAmount, formatHeight, formatInteger, formatPercent, shortHash, utc } from "@/lib/format";
 import { EXTERNAL_EXPLORER, externalAddress, externalTx } from "@/lib/network";
-import type { Provenance } from "@/lib/evidence";
+import { PLACEHOLDER_NOTE, type Provenance } from "@/lib/evidence";
 import { Amount, CellGlyph, CopyButton, EvidenceChip, FinalityBadge, Hash, LifecycleSteps, Objective, PlaceholderBadge, Prov, RelativeTime, VerifiedSlot, cx } from "../ui/primitives";
 import { Field, Notice, Panel } from "../ui/layout";
 import { DiagnosticNote, LoadingBlock, Mismatch, Pending, Skeleton, Unavailable, type MismatchItem } from "../ui/states";
@@ -161,7 +161,7 @@ function OverviewTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
             </span>
           </Field>
           <Field label="Finality" chip={<EvidenceChip kind="protocol" compact />}>
-            <Prov p={{ ...P.rpc("finalized tag", null, "eth_getBlockByNumber(finalized)"), note: "A block is finalized when its height is at or below the RPC finalized tag." }}>
+            <Prov p={{ ...P.rpc("finalized tag", d.fetched.finalized, "eth_getBlockByNumber(finalized)"), note: "A block is finalized when its height is at or below the RPC finalized tag." }}>
               <FinalityBadge finalized={b.finality === "finalized"} known={d.finalityKnown} />
             </Prov>
           </Field>
@@ -392,7 +392,7 @@ function RewardsTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
   );
   return (
     <div className="space-y-4 md:space-y-6">
-      <Notice id="placeholder-rewards">Reward amounts on Testnet 2 are placeholder testing parameters, not final QMS tokenomics.</Notice>
+      <Notice id="placeholder-rewards">{PLACEHOLDER_NOTE}</Notice>
       <div className="grid gap-4 md:gap-6 xl:grid-cols-12">
         <Panel title="Reward allocation" chip={<EvidenceChip kind="observed" />} actions={<PlaceholderBadge />} className="xl:col-span-5" as="div">
           <dl>

@@ -182,7 +182,14 @@ const SOURCES: { key: SourceKey; label: string }[] = [
   { key: "qubo", label: "QUBO" },
 ];
 
+const ROLE_TEXT = {
+  leader: "Network polling: this tab (shared with your other open tabs)",
+  follower: "Network polling: shared from another open tab",
+  solo: "Network polling: this tab",
+} as const;
+
 function HealthDot({ k, label, h }: { k: SourceKey; label: string; h: SourceHealth }) {
+  const role = useLive((s) => s.role);
   const color = h.status === "ok" ? "bg-text" : h.status === "down" ? "bg-unavailable" : "bg-line-strong";
   const state = h.status === "ok" ? "responding" : h.status === "down" ? "unavailable" : k === "qubo" ? "not used yet on this page" : "checking";
   return (
@@ -194,6 +201,7 @@ function HealthDot({ k, label, h }: { k: SourceKey; label: string; h: SourceHeal
           </div>
           {h.lastOkMs && <div className="text-muted">last success {utc(Math.floor(h.lastOkMs / 1000))}</div>}
           {h.status === "down" && h.lastError && <div className="text-muted">{h.lastError}</div>}
+          <div className="text-muted">{ROLE_TEXT[role]}</div>
           <div className="text-muted">The full source table arrives with the About &amp; data page.</div>
         </div>
       }
