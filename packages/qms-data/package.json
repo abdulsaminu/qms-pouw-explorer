@@ -1,0 +1,10 @@
+{
+  "name": "@qms-pouw/qms-data",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc -p tsconfig.json --noEmit" },
+  "dependencies": { "viem": "2.58.14", "zod": "4.6.7" }
+}
