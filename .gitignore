@@ -12,3 +12,4 @@ __screenshots__/
 apps/web/test-results/
 apps/web/playwright-report/
 *.tsbuildinfo
+live-results/
