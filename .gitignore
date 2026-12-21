@@ -6,3 +6,9 @@ __screenshots__/
 *.log
 .DS_Store
 .env*
+
+# web app
+.next/
+apps/web/test-results/
+apps/web/playwright-report/
+*.tsbuildinfo

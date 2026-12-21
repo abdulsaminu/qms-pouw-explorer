@@ -1,0 +1,40 @@
+{
+  "name": "@qms-pouw/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "standin": "node ../../tools/qms-standin/server.mjs",
+    "dev:standin": "NEXT_PUBLIC_QMS_NETWORK=standin QMS_RPC_URL=http://127.0.0.1:8599/rpc QMS_QUBO_UPSTREAM=http://127.0.0.1:8599 QMS_BLOCKSCOUT_API_URL=http://127.0.0.1:8599/api/v2 next dev -p 3000",
+    "e2e": "playwright test",
+    "build:standin": "NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_QMS_NETWORK=standin next build --no-lint"
+  },
+  "dependencies": {
+    "@qms-pouw/qms-data": "workspace:*",
+    "@qms-pouw/qubo-engine": "workspace:*",
+    "@qms-pouw/qubo-proxy": "workspace:*",
+    "next": "15.5.31",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@tanstack/react-query": "5.108.9",
+    "zustand": "5.1.0",
+    "@radix-ui/react-tabs": "1.2.6",
+    "@radix-ui/react-tooltip": "1.5.1",
+    "lucide-react": "1.94.0",
+    "@fontsource-variable/inter": "5.3.2",
+    "@fontsource/jetbrains-mono": "5.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tailwindcss": "4.3.5",
+    "@tailwindcss/postcss": "4.3.5",
+    "@playwright/test": "1.66.1",
+    "@axe-core/playwright": "4.14.1",
+    "@testing-library/react": "16.3.3"
+  }
+}

@@ -1,0 +1,190 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+
+/* Phase 3 colour tokens. Dark is the default theme; light tokens as approved. */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0e12;
+  --surface: #12161c;
+  --surface-raised: #181d24;
+  --line: #232a33;
+  --line-strong: #343c47;
+  --fg: #e6eaf0;
+  --fg-muted: #8b95a5;
+  --fg-faint: #5e6875;
+  --accent: #9d8cff;
+  --verified: #3ddc97;
+  --mismatch: #ff6b6b;
+  --pending: #e8c468;
+  /* Text use of the pending colour (AA at 12 px). Same as the token in dark. */
+  --pending-fg: #e8c468;
+  --unavailable: #6b7480;
+  --q-neg: #3d8bfd;
+  --q-zero: #161b22;
+  --q-pos: #f08c2e;
+  --bit-1: #e6eaf0;
+  --bit-0: #232a33;
+  --popover-shadow: none;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --line: #e2e5ea;
+  --line-strong: #c9ced6;
+  --fg: #0f1419;
+  --fg-muted: #5a6472;
+  --fg-faint: #8a93a0;
+  --accent: #5b45e0;
+  --verified: #0e9f63;
+  --mismatch: #d63b3b;
+  --pending: #a67c00;
+  /* #A67C00 is 3.6:1 on the light background; text uses a darker step (4.9:1). Step 4 deviation D9. */
+  --pending-fg: #8a6700;
+  --unavailable: #8a93a0;
+  --q-neg: #1f6fe5;
+  --q-zero: #f1f3f6;
+  --q-pos: #d9700f;
+  --bit-1: #0f1419;
+  --bit-0: #e2e5ea;
+  --popover-shadow: 0 8px 24px rgb(15 20 25 / 0.12);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--surface-raised);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--fg);
+  --color-muted: var(--fg-muted);
+  --color-faint: var(--fg-faint);
+  --color-accent: var(--accent);
+  --color-verified: var(--verified);
+  --color-mismatch: var(--mismatch);
+  --color-pending: var(--pending);
+  --color-pending-fg: var(--pending-fg);
+  --color-unavailable: var(--unavailable);
+  --color-qneg: var(--q-neg);
+  --color-qzero: var(--q-zero);
+  --color-qpos: var(--q-pos);
+  --font-sans: "Inter Variable", Inter, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --radius-panel: 6px;
+  --radius-chip: 4px;
+}
+
+@layer base {
+html {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+/* Root stays 16 px so the 4 px spacing scale (rem-based utilities) is exact; body text is 14/20. */
+body {
+  min-height: 100vh;
+  font-size: 14px;
+  line-height: 20px;
+}
+.font-mono,
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.num {
+  font-size: 13px;
+  line-height: 20px;
+}
+.label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.micro {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+}
+.display {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 500;
+}
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+}
+
+/* Loading skeleton: 1.2 s shimmer, static with reduced motion. */
+.skeleton {
+  display: inline-block;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--surface-raised) 0%, var(--line) 50%, var(--surface-raised) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s ease-in-out infinite;
+}
+@keyframes shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+/* New block: 200 ms slide, one-time 600 ms highlight. */
+.row-enter {
+  animation: row-in 200ms ease-out, row-flash 600ms ease-out;
+}
+@keyframes row-in {
+  from { transform: translateY(-8px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes row-flash {
+  from { background: var(--surface-raised); }
+  to { background: transparent; }
+}
+/* Lifecycle step reached: fill, pulse once (250 ms). */
+.step-pulse {
+  animation: pulse-once 250ms ease-out 1;
+}
+@keyframes pulse-once {
+  50% { transform: scaleY(1.6); }
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton,
+  .row-enter,
+  .step-pulse {
+    animation: none !important;
+  }
+  * {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

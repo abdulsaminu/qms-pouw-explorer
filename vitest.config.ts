@@ -72,6 +72,19 @@ const browserProject = (name: string) => ({
   },
 });
 
+/** Web app: pure library modules (formats, search, series, live store) in Node. */
+const webProject = {
+  extends: true as const,
+  resolve: { alias: { "@": join(root, "apps/web") } },
+  test: {
+    name: "web:node",
+    root: "apps/web",
+    environment: "node" as const,
+    include: ["test/**/*.test.ts"],
+    setupFiles: [`${root}test-support/setup-node.ts`],
+  },
+};
+
 export default defineConfig({
   plugins: [rawFixtures()],
   define: { __REPO_ROOT__: JSON.stringify(root) },
@@ -79,6 +92,6 @@ export default defineConfig({
   test: {
     globals: true,
     testTimeout: 60_000,
-    projects: [...packages.flatMap((p) => [nodeProject(p), browserProject(p)]), ...serverPackages.map((p) => nodeProject(p))],
+    projects: [...packages.flatMap((p) => [nodeProject(p), browserProject(p)]), ...serverPackages.map((p) => nodeProject(p)), webProject],
   },
 });
