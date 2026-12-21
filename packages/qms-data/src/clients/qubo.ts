@@ -22,10 +22,8 @@ export interface InstanceDownload {
  * QUBO metadata and instances through this explorer's own proxy. The QMS
  * /v1 routes send no CORS headers, so the browser never calls them directly.
  * Proxy paths carry the genesis key so a testnet reset cannot serve a cached
- * instance from the old chain: {base}/{genesis8}/{height}[/instance].
- *
- * The proxy itself is a later implementation stage; this client fixes its
- * contract.
+ * instance from the old chain: {base}/{genesisHash}/{height}[/instance],
+ * with the full 0x-prefixed genesis hash (see packages/qubo-proxy).
  */
 export function createQuboClient(cfg: NetworkConfig, o: QuboClientOptions = {}) {
   const base = `${cfg.quboProxyBase.replace(/\/$/, "")}/${genesisKey(cfg)}`;

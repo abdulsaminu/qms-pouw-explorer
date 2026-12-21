@@ -3,7 +3,9 @@ import {
   createBlockscoutClient,
   createQuboClient,
   createRpcClient,
-  parseResetMs,
+  readRateLimitHeaders,
+  request,
+  retryDelayAfter429,
   QMS_TESTNET_2,
   QmsDataError,
   TokenBucket,
@@ -214,20 +216,62 @@ describe("token bucket", () => {
     expect(c.now()).toBeLessThan(3_600);
   });
 
-  it("parses reset headers as milliseconds, small values as seconds, capped at 65 s", () => {
-    expect(parseResetMs("48618")).toBe(48_618);
-    expect(parseResetMs("30")).toBe(30_000);
-    expect(parseResetMs("9999999")).toBe(65_000);
-    expect(parseResetMs(null)).toBeNull();
-    expect(parseResetMs("x")).toBeNull();
+  it("reads x-ratelimit-reset as milliseconds and ignores -1 or malformed values", () => {
+    const h = (o: Record<string, string>) => new Headers(o);
+    expect(readRateLimitHeaders(h({ "x-ratelimit-limit": "300", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "48618" }))).toEqual({
+      limit: 300,
+      remaining: 0,
+      resetMs: 48_618,
+      retryAfterMs: null,
+    });
+    expect(readRateLimitHeaders(h({ "x-ratelimit-reset": "-1", "x-ratelimit-remaining": "-1" }))).toMatchObject({ resetMs: null, remaining: null });
+    expect(readRateLimitHeaders(h({ "x-ratelimit-reset": "soon" })).resetMs).toBeNull();
+    expect(readRateLimitHeaders(h({ "retry-after": "7" })).retryAfterMs).toBe(7_000);
+    expect(readRateLimitHeaders(h({ "retry-after": new Date(10_000).toUTCString() }), 4_000).retryAfterMs).toBe(6_000);
+  });
+
+  it("bounds every 429 wait to [1 s, 60 s], with back-off when the server gives no usable value", () => {
+    const none = { limit: null, remaining: null, resetMs: null, retryAfterMs: null };
+    expect(retryDelayAfter429({ ...none, resetMs: 48_618 }, 0)).toBe(48_618);
+    expect(retryDelayAfter429({ ...none, resetMs: 9_999_999 }, 0)).toBe(60_000);
+    expect(retryDelayAfter429({ ...none, resetMs: 0 }, 0)).toBe(1_000);
+    expect(retryDelayAfter429({ ...none, retryAfterMs: 3_000 }, 0)).toBe(3_000);
+    expect([0, 1, 2, 3, 4].map((a) => retryDelayAfter429(none, a))).toEqual([5_000, 10_000, 20_000, 40_000, 60_000]);
+  });
+});
+
+describe("429 handling", () => {
+  it("retries at most twice, then reports rate_limited with the wait", async () => {
+    let n = 0;
+    const c = virtualClock(0);
+    const bs = createBlockscoutClient(QMS_TESTNET_2, { fetch: mockFetch(() => (n++, json({}, 429, { "x-ratelimit-reset": "-1" }))), clock: c });
+    const e = await catchErr(bs.stats());
+    expect(e.kind).toBe("rate_limited");
+    expect(n).toBe(3);
+    expect(c.now()).toBeGreaterThanOrEqual(5_000 + 10_000); // fallback back-off, no usable reset
+    expect(e.extra.retryAfterMs).toBe(20_000);
+  });
+
+  it("without a token bucket the request still waits the bounded delay before retrying", async () => {
+    const stats = await body("blockscout/stats.json");
+    let n = 0;
+    const c = virtualClock(0);
+    const res = await request("https://example.invalid/stats", "GET /stats", {
+      source: "blockscout",
+      fetch: mockFetch(() => (++n === 1 ? json({}, 429, { "retry-after": "2" }) : json(stats))),
+      clock: c,
+    });
+    expect(res.ok).toBe(true);
+    expect(n).toBe(2);
+    expect(c.slept).toEqual([2_000]);
   });
 });
 
 describe("qubo client (proxy contract)", () => {
-  it("URLs carry the genesis key", () => {
+  it("URLs carry the full genesis hash", () => {
     const q = createQuboClient(QMS_TESTNET_2);
-    expect(q.metadataUrl(179956)).toBe("/api/qubo/d6cc3645/179956");
-    expect(q.instanceUrl(179956)).toBe("/api/qubo/d6cc3645/179956/instance");
+    expect(q.metadataUrl(179956)).toBe("/api/qubo/0xd6cc3645464c52b28689279443579352b41211474f0ed14b1fb9115b341cc8dc/179956");
+    expect(q.instanceUrl(179956)).toBe("/api/qubo/0xd6cc3645464c52b28689279443579352b41211474f0ed14b1fb9115b341cc8dc/179956/instance");
     expect(() => q.metadataUrl(-1)).toThrow(RangeError);
   });
 

@@ -59,7 +59,7 @@ describe("mergeBlock", () => {
     expect(b.checks.map((c) => [c.id, c.kind, c.result])).toEqual([
       ["hash_blockscout", "hard", "pass"],
       ["timestamp_blockscout", "hard", "pass"],
-      ["burnt_fees", "hard", "pass"],
+      ["burnt_fees", "diagnostic", "pass"],
       ["finality_blockscout", "diagnostic", "pass"],
       ["hash_qubo", "hard", "pass"],
       ["height_qubo", "hard", "pass"],
@@ -77,7 +77,7 @@ describe("mergeBlock", () => {
     expect(r.burntReward).toBe(12_370_739_646_000_000_000n);
     expect(r.paidOut).toBe(37_112_218_937_000_000_000n);
     expect(r.grossAllocation).toBe(49_482_958_583_000_000_000n);
-    expect(r.burntFees).toBe(324_135n); // 7 × 46,305
+    expect(r.burntFees).toBe(324_135n); // 7 × 46,305 (checked as a diagnostic)
     expect(r.placeholder).toBe(true);
     // Blockscout's "Miner Reward" equals paid-out allocation plus this block's tips.
     expect(BigInt((explorer.rewards ?? [])[0]!.reward)).toBe(r.paidOut + r.priorityFees!);

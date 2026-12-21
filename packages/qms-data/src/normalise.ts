@@ -224,7 +224,10 @@ export function mergeBlock({ header, explorer, qubo, finalizedHeight }: MergeInp
     checks.push(check("hash_blockscout", "hard", header.hash, explorer.hash.toLowerCase()));
     checks.push(check("timestamp_blockscout", "hard", String(header.timestamp), String(Math.floor(Date.parse(explorer.timestamp) / 1000))));
     if (header.baseFeePerGas != null && explorer.burnt_fees != null)
-      checks.push(check("burnt_fees", "hard", (header.baseFeePerGas * header.gasUsed).toString(), BigInt(explorer.burnt_fees).toString(), "base fee × gas used"));
+      checks.push(
+        // Diagnostic until validated on a broad block sample (Phase 4 review, decision 1).
+        check("burnt_fees", "diagnostic", (header.baseFeePerGas * header.gasUsed).toString(), BigInt(explorer.burnt_fees).toString(), "base fee × gas used"),
+      );
     // Blockscout may lag behind the RPC finalized tag (a diagnostic), but must never be ahead of it.
     if (explorer.finality === "finalized" && finality === "unfinalized")
       checks.push(check("finality_blockscout", "hard", finality, explorer.finality, "explorer reports finality the RPC tag does not"));

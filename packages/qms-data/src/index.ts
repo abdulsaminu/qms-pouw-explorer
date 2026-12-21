@@ -2,7 +2,8 @@ export { QMS_TESTNET_2, genesisKey, type NetworkConfig } from "./config.js";
 export { QmsDataError, isQmsDataError, type QmsDataErrorKind, type DataSource, type DriftReport, type DriftHandler } from "./errors.js";
 export { ATTO_PER_QMS, ATTO_PER_GWEI, formatQms, attoToQmsExact, hexToBigInt, hexToNumber, gweiToAtto } from "./units.js";
 export { TokenBucket, realClock, type Clock } from "./rateLimit.js";
-export { request, requestJson, parseResetMs, type FetchFn, type HttpOptions } from "./http.js";
+export { request, requestJson, type FetchFn, type HttpOptions } from "./http.js";
+export { readRateLimitHeaders, parseRetryAfter, retryDelayAfter429, RATE_LIMIT_BOUNDS, type RateLimitInfo } from "./rateLimitHeaders.js";
 export * as schemas from "./schemas/index.js";
 export {
   normaliseHeader,

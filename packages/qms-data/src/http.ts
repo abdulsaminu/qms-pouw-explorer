@@ -1,5 +1,6 @@
 import { QmsDataError, type DataSource } from "./errors.js";
 import { realClock, type Clock, type TokenBucket } from "./rateLimit.js";
+import { readRateLimitHeaders, retryDelayAfter429 } from "./rateLimitHeaders.js";
 
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -10,6 +11,8 @@ export interface HttpOptions {
   timeoutMs?: number | undefined;
   /** Retries after the first attempt, for network errors and 5xx. Default 2. */
   retries?: number | undefined;
+  /** Retries after a 429, each waiting a bounded delay (rateLimitHeaders.ts). Default 2. */
+  rateLimitRetries?: number | undefined;
   /** Base back-off; attempt k waits base·2^k plus up to 50 % jitter. Default 500 ms. */
   backoffMs?: number | undefined;
   bucket?: TokenBucket | undefined;
@@ -21,22 +24,6 @@ export interface RequestOpts {
   signal?: AbortSignal | undefined;
   method?: "GET" | "HEAD" | undefined;
   accept?: string | undefined;
-}
-
-/** Longest pause honoured from a rate-limit reset header. */
-const MAX_RESET_MS = 65_000;
-
-/**
- * Parses Blockscout's x-ratelimit-reset. Phase 1 samples carry values such as
- * "48618" alongside a ~60 s window, i.e. milliseconds until the window resets.
- * Values that look like seconds (≤ 120) are converted; anything else is capped.
- */
-export function parseResetMs(v: string | null): number | null {
-  if (v == null || v === "") return null;
-  const n = Number(v);
-  if (!Number.isFinite(n) || n < 0) return null;
-  const ms = n <= 120 ? n * 1000 : n;
-  return Math.min(ms, MAX_RESET_MS);
 }
 
 /**
@@ -51,6 +38,8 @@ export async function request(url: string, endpoint: string, o: HttpOptions, r: 
   const retries = o.retries ?? 2;
   const base = o.backoffMs ?? 500;
   const timeoutMs = o.timeoutMs ?? 15_000;
+  const maxRateRetries = o.rateLimitRetries ?? 2;
+  let rateRetries = 0;
 
   for (let attempt = 0; ; attempt++) {
     if (r.signal?.aborted) throw aborted(o.source, endpoint);
@@ -80,18 +69,28 @@ export async function request(url: string, endpoint: string, o: HttpOptions, r: 
     }
 
     if (res) {
-      const remaining = Number(res.headers.get("x-ratelimit-remaining"));
-      if (res.headers.has("x-ratelimit-remaining")) o.bucket?.syncRemaining(remaining);
+      const info = readRateLimitHeaders(res.headers, clock.now());
+      if (info.remaining != null) o.bucket?.syncRemaining(info.remaining);
       if (res.ok) return res;
+      void res.body?.cancel().catch(() => {}); // release the connection; error bodies are not read
       if (res.status === 429) {
-        const wait = parseResetMs(res.headers.get("x-ratelimit-reset")) ?? parseResetMs(res.headers.get("retry-after")) ?? 5_000;
-        o.bucket?.pauseFor(wait);
-        failure = new QmsDataError("rate_limited", o.source, endpoint, `${endpoint} is rate limited; retry in ${Math.ceil(wait / 1000)} s`, {
+        const wait = retryDelayAfter429(info, rateRetries);
+        const err = new QmsDataError("rate_limited", o.source, endpoint, `${endpoint} is rate limited; retry in ${Math.ceil(wait / 1000)} s`, {
           status: 429,
           retryAfterMs: wait,
         });
-        // With a bucket, the next attempt waits for the reset; without one we give up.
-        if (!o.bucket) throw failure;
+        if (rateRetries >= maxRateRetries) throw err;
+        rateRetries++;
+        attempt--; // 429 retries have their own bounded budget
+        if (o.bucket) o.bucket.pauseFor(wait);
+        else {
+          try {
+            await clock.sleep(wait, r.signal);
+          } catch {
+            throw aborted(o.source, endpoint);
+          }
+        }
+        continue;
       } else if (res.status === 404) {
         throw new QmsDataError("not_found", o.source, endpoint, `${endpoint} was not found`, { status: 404 });
       } else {
@@ -101,13 +100,11 @@ export async function request(url: string, endpoint: string, o: HttpOptions, r: 
     }
 
     if (attempt >= retries) throw failure!;
-    if (failure!.kind !== "rate_limited") {
-      const wait = base * 2 ** attempt * (1 + 0.5 * rand());
-      try {
-        await clock.sleep(wait, r.signal);
-      } catch {
-        throw aborted(o.source, endpoint);
-      }
+    const wait = base * 2 ** attempt * (1 + 0.5 * rand());
+    try {
+      await clock.sleep(wait, r.signal);
+    } catch {
+      throw aborted(o.source, endpoint);
     }
   }
 }

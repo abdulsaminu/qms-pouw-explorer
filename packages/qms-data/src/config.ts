@@ -30,5 +30,8 @@ export const QMS_TESTNET_2: NetworkConfig = {
   quboProxyBase: "/api/qubo",
 };
 
-/** The 8 hex digits of the genesis hash used in proxy and cache keys. */
-export const genesisKey = (cfg: Pick<NetworkConfig, "genesisHash">): string => cfg.genesisHash.slice(2, 10).toLowerCase();
+/**
+ * Network identifier used in proxy URLs and cache keys: the full genesis hash,
+ * lower case (Phase 4 review: never a shortened prefix).
+ */
+export const genesisKey = (cfg: Pick<NetworkConfig, "genesisHash">): string => cfg.genesisHash.toLowerCase();
