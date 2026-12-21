@@ -1,0 +1,41 @@
+{
+  "id": 8,
+  "jsonrpc": "2.0",
+  "result": {
+    "hash": "0x7cb4fcf780a149d9014bbd921fa84329b9e84323504920570619614f8a79bddf",
+    "parentHash": "0x1657d12b5af87e75bb4a34bd556d420a9b3ca366f1784f2a85c565c2f88655a1",
+    "miner": "0x0000000000000000000000000000000000000101",
+    "logsBloom": "0x…(trimmed)",
+    "difficulty": "0x0",
+    "number": "0x2bef4",
+    "gasLimit": "0x2255100",
+    "gasUsed": "0xb4e1",
+    "timestamp": "0x6b28869e",
+    "extraData": "0x726574682f76322e31312e302f6c696e7578",
+    "mixHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "nonce": "0x0000000000000000",
+    "baseFeePerGas": "0x7",
+    "withdrawalsRoot": "0x1bdc3847037627a2963a157454721abe5041eeb092526585b8e780bfeecdfa15",
+    "parentBeaconBlockRoot": "0x3741ba6aecfecce87f2c25c5666c3999783ac7cb757110c84ef4b942e031c07e",
+    "size": "0x377",
+    "uncles": [],
+    "transactions": [
+      "0x4ad7a91ff0427532902eb420db749cd0e11b250b11d5d38074fc5b6f0a8cae6f"
+    ],
+    "withdrawals": [
+      {
+        "index": "0x4f36e",
+        "validatorIndex": "0x0",
+        "address": "0x0000000000000000000000000000000000000103",
+        "amount": "0x810970cb0"
+      },
+      {
+        "index": "0x4f36f",
+        "validatorIndex": "0x0",
+        "address": "0x0000000000000000000000000000000000000103",
+        "amount": "0x126f1025e"
+      }
+    ],
+    "_trimmed": "roots identical to eth_getBlockByNumber_179956_fullTx.json omitted"
+  }
+}

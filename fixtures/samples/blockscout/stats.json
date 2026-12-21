@@ -1,0 +1,33 @@
+{
+  "_http_status": 200,
+  "_ratelimit": {
+    "limit": "300",
+    "remaining": "264",
+    "reset": "47363"
+  },
+  "body": {
+    "average_block_time": 10505,
+    "coin_image": null,
+    "coin_price": null,
+    "coin_price_change_percentage": null,
+    "finalized_block_number": 179984,
+    "gas_price_updated_at": "2026-12-21T01:58:51.563754Z",
+    "gas_prices": {
+      "slow": 0.07,
+      "average": 0.1,
+      "fast": 0.1
+    },
+    "gas_prices_update_in": 10456,
+    "gas_used_today": "41835485205",
+    "market_cap": "0",
+    "network_utilization_percentage": 13.126467055555555,
+    "secondary_coin_image": null,
+    "secondary_coin_price": null,
+    "static_gas_price": null,
+    "total_addresses": "779267",
+    "total_blocks": "179931",
+    "total_transactions": "5929777",
+    "transactions_today": "427333",
+    "tvl": null
+  }
+}

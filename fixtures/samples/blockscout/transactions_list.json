@@ -1,0 +1,27 @@
+{
+  "_http_status": 200,
+  "_ratelimit": {
+    "limit": "300",
+    "remaining": "269",
+    "reset": "47939"
+  },
+  "body": {
+    "items": [
+      {
+        "hash": "0xe79e35b34d64e4813957ff9a862173451926566790ebe64b9e2282b9560a41a1",
+        "block_number": 179986,
+        "timestamp": "2026-12-21T01:59:02.000000Z",
+        "fee": {
+          "type": "actual",
+          "value": "4602600276156"
+        },
+        "finality": "unfinalized",
+        "_trimmed": "other fields omitted"
+      }
+    ],
+    "next_page_params": {
+      "index": 17,
+      "block_number": 179984
+    }
+  }
+}

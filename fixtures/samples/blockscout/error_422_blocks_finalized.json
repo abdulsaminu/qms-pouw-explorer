@@ -1,0 +1,28 @@
+{
+  "_http_status": 422,
+  "body": {
+    "errors": [
+      {
+        "title": "Invalid value",
+        "source": {
+          "pointer": "/block_hash_or_number_param"
+        },
+        "detail": "Failed to cast value using any of: Schema(title: \"FullHash\", type: :string), Schema(type: :integer)"
+      },
+      {
+        "title": "Invalid value",
+        "source": {
+          "pointer": "/block_hash_or_number_param"
+        },
+        "detail": "Invalid integer. Got: string"
+      },
+      {
+        "title": "Invalid value",
+        "source": {
+          "pointer": "/block_hash_or_number_param"
+        },
+        "detail": "Invalid format. Expected ~r/^0x([A-Fa-f0-9]{64})$/"
+      }
+    ]
+  }
+}

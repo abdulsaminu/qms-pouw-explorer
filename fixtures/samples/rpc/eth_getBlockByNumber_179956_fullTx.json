@@ -1,0 +1,69 @@
+{
+  "id": 7,
+  "jsonrpc": "2.0",
+  "result": {
+    "hash": "0x7cb4fcf780a149d9014bbd921fa84329b9e84323504920570619614f8a79bddf",
+    "parentHash": "0x1657d12b5af87e75bb4a34bd556d420a9b3ca366f1784f2a85c565c2f88655a1",
+    "sha3Uncles": "0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347",
+    "miner": "0x0000000000000000000000000000000000000101",
+    "stateRoot": "0x137d6c55443a21de8a4d11b996ae58e6a90c686e5fd51d80d223799eff3cdbe0",
+    "transactionsRoot": "0x0cb2acc044cf52c3d3ff6dca93632dcee0cdd1420ecb2eb94559a7c0f5363d9d",
+    "receiptsRoot": "0x0e5c58f55d9c9ee4011c838a11ad1d93847aacc419a829feaf1213e5e1a842c1",
+    "logsBloom": "0x…(trimmed)",
+    "difficulty": "0x0",
+    "number": "0x2bef4",
+    "gasLimit": "0x2255100",
+    "gasUsed": "0xb4e1",
+    "timestamp": "0x6b28869e",
+    "extraData": "0x726574682f76322e31312e302f6c696e7578",
+    "mixHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "nonce": "0x0000000000000000",
+    "baseFeePerGas": "0x7",
+    "withdrawalsRoot": "0x1bdc3847037627a2963a157454721abe5041eeb092526585b8e780bfeecdfa15",
+    "blobGasUsed": "0x0",
+    "excessBlobGas": "0x0",
+    "parentBeaconBlockRoot": "0x3741ba6aecfecce87f2c25c5666c3999783ac7cb757110c84ef4b942e031c07e",
+    "requestsHash": "0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "size": "0x377",
+    "uncles": [],
+    "transactions": [
+      {
+        "type": "0x2",
+        "chainId": "0x4c18",
+        "nonce": "0x16a",
+        "gas": "0xd906",
+        "maxFeePerGas": "0x5f5e10d",
+        "maxPriorityFeePerGas": "0x5f5e0ff",
+        "to": "0x43d7c8434a5290a32c8725224870ad6f85132a31",
+        "value": "0x0",
+        "accessList": [],
+        "input": "0x095ea7b300000000…",
+        "r": "0x3017cb70ac4b1362ed0ce3ca7f92951dc7a5491cb89fce9fc87a3deb9c00550c",
+        "s": "0x2779ec0a142c030b5312d26a78b5dfd42e8d24f23de9fd8e10da0b49bae3ff33",
+        "yParity": "0x1",
+        "v": "0x1",
+        "hash": "0x4ad7a91ff0427532902eb420db749cd0e11b250b11d5d38074fc5b6f0a8cae6f",
+        "blockHash": "0x7cb4fcf780a149d9014bbd921fa84329b9e84323504920570619614f8a79bddf",
+        "blockNumber": "0x2bef4",
+        "transactionIndex": "0x0",
+        "from": "0x5da38e42779e65c2638d4958cfaee66535dd35e6",
+        "gasPrice": "0x5f5e106",
+        "blockTimestamp": "0x6b28869e"
+      }
+    ],
+    "withdrawals": [
+      {
+        "index": "0x4f36e",
+        "validatorIndex": "0x0",
+        "address": "0x0000000000000000000000000000000000000103",
+        "amount": "0x810970cb0"
+      },
+      {
+        "index": "0x4f36f",
+        "validatorIndex": "0x0",
+        "address": "0x0000000000000000000000000000000000000103",
+        "amount": "0x126f1025e"
+      }
+    ]
+  }
+}

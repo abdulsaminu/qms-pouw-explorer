@@ -1,0 +1,35 @@
+{
+  "_http_status": 200,
+  "_ratelimit": {
+    "limit": "300",
+    "remaining": "273",
+    "reset": "48092"
+  },
+  "body": {
+    "items": [
+      {
+        "amount": "2474147929000000000",
+        "index": 324465,
+        "receiver": {
+          "hash": "0x0000000000000000000000000000000000000101",
+          "name": null,
+          "is_contract": false,
+          "_trimmed": "other address fields omitted"
+        },
+        "validator_index": 0
+      },
+      {
+        "amount": "34638071008000000000",
+        "index": 324464,
+        "receiver": {
+          "hash": "0x0000000000000000000000000000000000000101",
+          "name": null,
+          "is_contract": false,
+          "_trimmed": "other address fields omitted"
+        },
+        "validator_index": 0
+      }
+    ],
+    "next_page_params": null
+  }
+}

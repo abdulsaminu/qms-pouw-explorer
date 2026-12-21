@@ -1,0 +1,22 @@
+{
+  "_note": "Phoenix channel wss://testnet.qmsscan.io/socket/v2/websocket?vsn=2.0.0, join topic blocks:new_block. Frames are [join_ref, ref, topic, event, payload]. Pushed block payload summarised.",
+  "join_reply": [
+    "blocks:new_block",
+    "phx_reply",
+    {
+      "status": "ok",
+      "response": {}
+    }
+  ],
+  "event": "new_block",
+  "payload_keys": [
+    "block",
+    "average_block_time"
+  ],
+  "block_summary": {
+    "height": 179972,
+    "difficulty": "0",
+    "reward_breakdown": null,
+    "finality": "unfinalized"
+  }
+}

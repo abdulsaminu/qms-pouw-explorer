@@ -1,0 +1,70 @@
+{
+  "_http_status": 200,
+  "_ratelimit": {
+    "limit": "300",
+    "remaining": "265",
+    "reset": "47523"
+  },
+  "body": {
+    "hash": "0x4ad7a91ff0427532902eb420db749cd0e11b250b11d5d38074fc5b6f0a8cae6f",
+    "method": "approve",
+    "value": "0",
+    "max_fee_per_gas": "100000013",
+    "historic_exchange_rate": null,
+    "created_contract": null,
+    "decoded_input": {
+      "method_call": "approve(address spender, uint256 value)",
+      "method_id": "095ea7b3",
+      "_trimmed": "parameters omitted"
+    },
+    "gas_price": "100000006",
+    "gas_used": "46305",
+    "position": 0,
+    "transaction_types": [
+      "contract_call"
+    ],
+    "status": "ok",
+    "raw_input": "0x095ea7b300000000…",
+    "block_number": 179956,
+    "has_error_in_internal_transactions": null,
+    "exchange_rate": null,
+    "result": "success",
+    "type": 2,
+    "confirmations": 31,
+    "nonce": 362,
+    "fhe_operations_count": 0,
+    "timestamp": "2026-12-21T01:53:34.000000Z",
+    "revert_reason": null,
+    "base_fee_per_gas": "7",
+    "transaction_tag": null,
+    "is_pending_update": false,
+    "token_transfers": "(0 token transfers trimmed)",
+    "confirmation_duration": [
+      0,
+      10505
+    ],
+    "fee": {
+      "type": "actual",
+      "value": "4630500277830"
+    },
+    "authorization_list": [],
+    "gas_limit": "55558",
+    "finality": "finalized",
+    "from": {
+      "hash": "0x5Da38e42779E65C2638D4958cfAEe66535dd35E6",
+      "name": null,
+      "is_contract": false,
+      "_trimmed": "other address fields omitted"
+    },
+    "max_priority_fee_per_gas": "99999999",
+    "transaction_burnt_fee": "324135",
+    "priority_fee": "4630499953695",
+    "token_transfers_overflow": false,
+    "to": {
+      "hash": "0x43D7c8434A5290a32C8725224870ad6f85132a31",
+      "name": "MintableERC20",
+      "is_contract": true,
+      "_trimmed": "other address fields omitted"
+    }
+  }
+}

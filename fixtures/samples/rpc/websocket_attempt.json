@@ -1,0 +1,4 @@
+{
+  "_note": "new WebSocket('wss://rpc.testnet.qms.finance') from a browser page on https://testnet.qmsscan.io",
+  "result": "onerror fired, connection never opened; eth_subscribe newHeads not reachable over public WSS during test (2026-12-21 ~01:55 UTC)"
+}

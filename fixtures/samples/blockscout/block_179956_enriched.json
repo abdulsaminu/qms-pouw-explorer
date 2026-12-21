@@ -1,0 +1,61 @@
+{
+  "_http_status": 200,
+  "_ratelimit": {
+    "limit": "300",
+    "remaining": "278",
+    "reset": "48618"
+  },
+  "body": {
+    "base_fee_per_gas": "7",
+    "burnt_fees": "324135",
+    "burnt_fees_percentage": 6.999999580000025e-06,
+    "difficulty": "7305",
+    "finality": "finalized",
+    "gas_limit": "36000000",
+    "gas_target_percentage": -99.74275,
+    "gas_used": "46305",
+    "gas_used_percentage": 0.128625,
+    "hash": "0x7cb4fcf780a149d9014bbd921fa84329b9e84323504920570619614f8a79bddf",
+    "height": 179956,
+    "internal_transactions_count": 0,
+    "is_pending_update": false,
+    "miner": {
+      "ens_domain_name": null,
+      "hash": "0x0000000000000000000000000000000000000101",
+      "implementations": [],
+      "is_contract": false,
+      "is_scam": false,
+      "is_verified": false,
+      "metadata": null,
+      "name": null,
+      "private_tags": [],
+      "proxy_type": null,
+      "public_tags": [],
+      "reputation": "ok",
+      "watchlist_names": []
+    },
+    "nonce": "0x0000000000000416",
+    "parent_hash": "0x1657d12b5af87e75bb4a34bd556d420a9b3ca366f1784f2a85c565c2f88655a1",
+    "priority_fee": "4630499953695",
+    "reward_breakdown": {
+      "burnt": "12370739646000000000",
+      "finalization": "0",
+      "finalization_proof": "2474147929000000000",
+      "miner": "34638071008000000000"
+    },
+    "rewards": [
+      {
+        "reward": "37112223567499953695",
+        "type": "Miner Reward"
+      }
+    ],
+    "size": 887,
+    "timestamp": "2026-12-21T01:53:34.000000Z",
+    "total_difficulty": null,
+    "transaction_fees": "4630500277830",
+    "transactions_count": 1,
+    "type": "block",
+    "uncles_hashes": [],
+    "withdrawals_count": 2
+  }
+}

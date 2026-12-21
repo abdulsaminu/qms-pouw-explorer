@@ -1,0 +1,7 @@
+{
+  "_note": "fetch() from a page on https://docs.qms.finance (2026-12-21 ~02:00 UTC)",
+  "https://testnet.qmsscan.io/api/v2/stats": "200 OK (readable cross-origin)",
+  "https://rpc.testnet.qms.finance (POST eth_blockNumber)": "200 OK (readable cross-origin)",
+  "https://testnet.qmsscan.io/v1/blocks/179949/qubo": "BLOCKED: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
+  "https://testnet.qmsscan.io/v1/blocks/1/qubo/instance": "BLOCKED: No 'Access-Control-Allow-Origin' header is present on the requested resource."
+}

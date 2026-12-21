@@ -1,0 +1,29 @@
+{
+  "_http_status": 200,
+  "_ratelimit": {
+    "limit": "300",
+    "remaining": "259",
+    "reset": "46755"
+  },
+  "body": {
+    "items": [
+      {
+        "amount": "2474143927000000000",
+        "block_number": 179985,
+        "index": 324516,
+        "timestamp": "2026-12-21T01:59:01.000000Z",
+        "validator_index": 0
+      },
+      {
+        "amount": "34638014986000000000",
+        "block_number": 179985,
+        "index": 324515,
+        "timestamp": "2026-12-21T01:59:01.000000Z",
+        "validator_index": 0
+      }
+    ],
+    "next_page_params": {
+      "index": 324412
+    }
+  }
+}

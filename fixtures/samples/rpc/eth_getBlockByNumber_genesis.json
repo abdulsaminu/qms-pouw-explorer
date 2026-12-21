@@ -1,0 +1,25 @@
+{
+  "id": 17,
+  "jsonrpc": "2.0",
+  "result": {
+    "hash": "0xd6cc3645464c52b28689279443579352b41211474f0ed14b1fb9115b341cc8dc",
+    "parentHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "miner": "0x0000000000000000000000000000000000000000",
+    "stateRoot": "0xf2e8165added04a94e2ea18e4004de8b6571ffa6c2c0aa13c679d28a7b4ea5d9",
+    "logsBloom": "0x…(trimmed, all zero)",
+    "difficulty": "0x0",
+    "number": "0x0",
+    "gasLimit": "0x3938700",
+    "gasUsed": "0x0",
+    "timestamp": "0x6b0d73e7",
+    "extraData": "0x",
+    "mixHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "nonce": "0x0000000000001234",
+    "baseFeePerGas": "0x3b9aca00",
+    "parentBeaconBlockRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "size": "0x268",
+    "uncles": [],
+    "transactions": [],
+    "withdrawals": []
+  }
+}

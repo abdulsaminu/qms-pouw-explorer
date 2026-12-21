@@ -1,0 +1,41 @@
+{
+  "_http_status": 200,
+  "_ratelimit": {
+    "limit": "300",
+    "remaining": "256",
+    "reset": "46604"
+  },
+  "body": {
+    "items": [
+      {
+        "amount": "2474143784000000000",
+        "block_number": 179986,
+        "index": 324518,
+        "receiver": {
+          "hash": "0x0000000000000000000000000000000000000103",
+          "name": null,
+          "is_contract": false,
+          "_trimmed": "other address fields omitted"
+        },
+        "timestamp": "2026-12-21T01:59:02.000000Z",
+        "validator_index": 0
+      },
+      {
+        "amount": "34638012985000000000",
+        "block_number": 179986,
+        "index": 324517,
+        "receiver": {
+          "hash": "0x0000000000000000000000000000000000000103",
+          "name": null,
+          "is_contract": false,
+          "_trimmed": "other address fields omitted"
+        },
+        "timestamp": "2026-12-21T01:59:02.000000Z",
+        "validator_index": 0
+      }
+    ],
+    "next_page_params": {
+      "index": 324469
+    }
+  }
+}

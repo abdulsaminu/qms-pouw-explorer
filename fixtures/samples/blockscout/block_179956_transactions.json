@@ -1,0 +1,29 @@
+{
+  "_http_status": 200,
+  "_ratelimit": {
+    "limit": "300",
+    "remaining": "276",
+    "reset": "48288"
+  },
+  "body": {
+    "items": [
+      {
+        "hash": "0x4ad7a91ff0427532902eb420db749cd0e11b250b11d5d38074fc5b6f0a8cae6f",
+        "block_number": 179956,
+        "timestamp": "2026-12-21T01:53:34.000000Z",
+        "fee": {
+          "type": "actual",
+          "value": "4630500277830"
+        },
+        "priority_fee": "4630499953695",
+        "transaction_burnt_fee": "324135",
+        "finality": "finalized",
+        "status": "ok",
+        "method": "approve",
+        "_trimmed": "other tx fields omitted"
+      }
+    ],
+    "next_page_params": null,
+    "_items_returned": 1
+  }
+}

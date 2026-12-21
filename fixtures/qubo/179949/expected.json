@@ -1,0 +1,15 @@
+{
+  "block_number": 179949,
+  "expected_objective": "-43887380526172163756",
+  "ones_in_solution": 632,
+  "instance_bytes": 4327701,
+  "instance_sha256": "ed31389e37f07293b43f8ec06651b08d9b24b4af89d52df44110ac9080a0aab4",
+  "genesis_hash": "0xd6cc3645464c52b28689279443579352b41211474f0ed14b1fb9115b341cc8dc",
+  "chain_id": 19480,
+  "source": {
+    "metadata": "https://testnet.qmsscan.io/v1/blocks/179949/qubo",
+    "instance": "https://testnet.qmsscan.io/v1/blocks/179949/qubo/instance"
+  },
+  "captured_at": "2026-12-21T03:35:00Z",
+  "note": "Expected value recorded once from the QMS API. Do not edit by hand."
+}

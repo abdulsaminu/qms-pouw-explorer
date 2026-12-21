@@ -1,0 +1,9 @@
+{
+  "_note": "JSON-RPC batch of 3 eth_getBlockByNumber calls (blocks 100001-100003). Response is a JSON array; only result.number shown.",
+  "status": 200,
+  "results": [
+    "0x186a1",
+    "0x186a2",
+    "0x186a3"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "_http_status": 200,
+  "_note": "GET /v1/blocks/179956/qubo/instance (same-origin). Note: no access-control-allow-origin header; cross-origin fetch from https://docs.qms.finance was blocked by CORS.",
+  "headers": {
+    "content-disposition": "attachment; filename=\"qubo-instance-block-179956.mtx.gz\"",
+    "content-length": "4327755",
+    "content-type": "application/gzip",
+    "date": "Mon, 21 Dec 2026 01:59:16 GMT",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "vary": "origin, access-control-request-method, access-control-request-headers"
+  }
+}
