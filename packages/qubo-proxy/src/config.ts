@@ -31,7 +31,10 @@ export interface ProxyConfig {
   queueWaitMs: number;
   maxQueue: number;
 
-  /** Budget for all calls to the QMS QUBO service from this process. */
+  /**
+   * Budget for all calls to the QMS QUBO service from this process.
+   * Provisional (Step 3 review): 1 req/s, burst 5, to be revisited with real traffic.
+   */
   upstreamRatePerSecond: number;
   upstreamBurst: number;
   /** Longest wait for an upstream token before answering 503. */
@@ -64,8 +67,8 @@ export const DEFAULT_PROXY_CONFIG: ProxyConfig = {
   maxConcurrentInstances: 4,
   queueWaitMs: 2_000,
   maxQueue: 16,
-  upstreamRatePerSecond: 5,
-  upstreamBurst: 10,
+  upstreamRatePerSecond: 1,
+  upstreamBurst: 5,
   upstreamTokenWaitMs: 1_000,
   clientRatePerMinute: 120,
   clientBurst: 30,
