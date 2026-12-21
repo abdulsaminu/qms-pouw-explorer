@@ -138,7 +138,7 @@ export function BlocksList() {
                         <RelativeTime unix={b.timestamp} />
                       </td>
                       <td className="px-3">
-                        <span className="num text-muted" title={b.miner}>
+                        <span className="num whitespace-nowrap text-muted" title={b.miner}>
                           {shortHash(b.miner)}
                         </span>
                       </td>

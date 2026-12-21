@@ -84,7 +84,7 @@ export function StreamRow({ b, entering, onCheck }: { b: ListBlock; entering: bo
         <RelativeTime unix={b.timestamp} />
       </td>
       <td className="hidden px-3 md:table-cell">
-        <span className="num text-muted" title={b.miner}>
+        <span className="num whitespace-nowrap text-muted" title={b.miner}>
           {shortHash(b.miner)}
         </span>
       </td>
