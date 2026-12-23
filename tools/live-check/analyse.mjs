@@ -12,6 +12,7 @@ const bevt = jsonl("browser-events.jsonl");
 const pevt = jsonl("events.jsonl");
 const out = [];
 const p = (s = "") => out.push(s);
+const range = (a) => (a.length ? `min ${Math.min(...a)}, max ${Math.max(...a)}` : "no samples");
 const median = (a) => {
   if (!a.length) return null;
   const s = [...a].sort((x, y) => x - y);
@@ -40,8 +41,8 @@ if (probe) {
   const en = c4.map((e) => Number(e.enrichedWithinS)).filter(Number.isFinite);
   const pl = c4.map((e) => Number(e.pushLagS)).filter(Number.isFinite);
   p(`Blocks: ${c4.length}; enriched seen: ${en.length}; never enriched within window: ${c4.length - en.length}`);
-  p(`Push lag median ${median(pl)} s (min ${Math.min(...pl)}, max ${Math.max(...pl)})`);
-  p(`Enriched by (upper bound) median ${median(en)} s, max ${Math.max(...en)} s; RPC/Blockscout hash agreement: ${c4.filter((e) => e.hashAgree === true).length}/${c4.length}`);
+  p(`Push lag median ${median(pl)} s (${range(pl)})`);
+  p(`Enriched by (upper bound) median ${median(en)} s (${range(en)}); RPC/Blockscout hash agreement: ${c4.filter((e) => e.hashAgree === true).length}/${c4.length}`);
   p();
   p("| height | push lag s | last pending s | enriched by s | checks | hash agree |");
   p("|---|---|---|---|---|---|");
@@ -49,9 +50,11 @@ if (probe) {
   p("## 5. Finality");
   const depths = probe.c5.filter((r) => r.head != null && r.rpcFinalized != null).map((r) => r.head - r.rpcFinalized);
   const bsRows = probe.c5.filter((r) => r.bsFinalityAtRpcFinalized !== undefined);
-  p(`Unfinalized depth: median ${median(depths)}, min ${Math.min(...depths)}, max ${Math.max(...depths)} over ${depths.length} samples`);
+  p(`Unfinalized depth: median ${median(depths)} (${range(depths)}) over ${depths.length} samples`);
   p(`Blockscout at the RPC finalized height: ${bsRows.map((r) => r.bsFinalityAtRpcFinalized).join(", ")}`);
   p(`Blockscout one above: ${bsRows.map((r) => r.bsFinalityAbove).join(", ")}`);
+  const ahead = bsRows.filter((r) => r.bsFinalityAbove === "finalized");
+  p(`Blockscout ahead of the RPC tag: ${ahead.length} reads; confirmed by a later RPC reading: ${ahead.filter((r) => r.bsAheadConfirmed === true).length}`);
   p("## 7. Rewards and N+1 withdrawals");
   const c7 = probe.c7 ?? [];
   p(`Blocks: ${c7.length}; reconciliation match ${c7.filter((r) => r.reconciliation === "match").length}, differs ${c7.filter((r) => r.reconciliation === "differs").length}, n/a ${c7.filter((r) => r.reconciliation === "not_available").length}`);

@@ -1,18 +1,20 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 import { isQmsDataError } from "@qms-pouw/qms-data";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { blockscout, rpc, tracked } from "@/lib/live/clients";
-import { useLive, toListBlock, type ListBlock } from "@/lib/live/store";
+import { useLive, placeholderBlock, toListBlock, windowHoles, type ListBlock } from "@/lib/live/store";
 import { CADENCE } from "@/lib/network";
-import { useHydrated } from "@/lib/clock";
+import { useHydrated, useNow } from "@/lib/clock";
+import { unfinalizedDepth, type Depth } from "@/lib/depth";
+import { serverView } from "./hydration";
 
 /** Polling queries run only in the leading (or solo) tab; followers receive the data over BroadcastChannel. */
 const usePolls = () => useLive((s) => s.role !== "follower");
 
 /** Hides query data until hydration has finished (see useHydrated). */
-function gated<T extends { data: unknown }>(q: T, hydrated: boolean): T {
-  return hydrated ? q : { ...q, data: undefined };
+function gated<T extends { data: unknown; error: unknown; isError: boolean; isPending: boolean; isSuccess: boolean; status: string }>(q: T, hydrated: boolean): T {
+  return serverView(q, hydrated);
 }
 
 /**
@@ -89,21 +91,39 @@ export function useGenesisCheck() {
 const EMPTY: Record<number, never> = {};
 
 /** The recent window, newest first, prepared for display. */
-export function useWindowBlocks(limit?: number): ListBlock[] {
+export function useWindowBlocks(limit?: number, opts: { holes?: boolean } = {}): ListBlock[] {
   const live = useLive((s) => s.blocks);
   const hydrated = useHydrated();
   const blocks = hydrated ? live : EMPTY;
   const finalized = useFinalized().data ?? null;
+  const holeSince = useRef(new Map<number, number>());
   return useMemo(() => {
-    const list = Object.values(blocks)
-      .sort((a, b) => b.raw.height - a.raw.height)
-      .map((e) => toListBlock(e, finalized));
+    const list = Object.values(blocks).map((e) => toListBlock(e, finalized));
+    if (opts.holes) {
+      // Out-of-order indexing (live finding 5): keep the row, say it is waiting.
+      const now = Date.now();
+      const holes = windowHoles(list.map((b) => b.height));
+      for (const h of holes) {
+        if (!holeSince.current.has(h)) holeSince.current.set(h, now);
+        list.push(placeholderBlock(h, finalized, holeSince.current.get(h)!));
+      }
+      for (const h of holeSince.current.keys()) if (!holes.includes(h)) holeSince.current.delete(h);
+    }
+    list.sort((a, b) => b.height - a.height);
     return limit ? list.slice(0, limit) : list;
-  }, [blocks, finalized, limit]);
+  }, [blocks, finalized, limit, opts.holes]);
 }
 
 /** Latest enriched difficulty in the window. */
 export function useLatestDifficulty(): bigint | null {
   const list = useWindowBlocks(60);
   return list.find((b) => b.difficulty != null)?.difficulty ?? null;
+}
+
+/** Unfinalized depth from current readings only (see lib/depth.ts). Re-evaluated every second. */
+export function useDepth(): Depth {
+  const h = useHead();
+  const f = useFinalized();
+  const now = useNow();
+  return unfinalizedDepth(h.data, h.dataUpdatedAt, f.data, f.dataUpdatedAt, now || Date.now());
 }

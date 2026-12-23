@@ -1,6 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
-import { useFinalized, useHead, useWindowBlocks } from "@/hooks/useNetwork";
+import { useDepth, useFinalized, useWindowBlocks } from "@/hooks/useNetwork";
 import { useLive } from "@/lib/live/store";
 import { useNow } from "@/lib/clock";
 import { formatAmount, formatDuration, formatHeight, formatInteger } from "@/lib/format";
@@ -34,7 +34,6 @@ export function NetworkTiles() {
   const lags = useLive((s) => s.lags);
   const last = useLive((s) => s.lastSyncMs);
   const backfillDone = useLive((s) => s.backfillDone);
-  const head = useHead().data;
   const fin = useFinalized().data;
   const now = useNow();
   const w = windowInfo(blocks);
@@ -47,7 +46,7 @@ export function NetworkTiles() {
   const alloc = allocationSeries(blocks);
   const lagPts = lagSeries(lags);
   const lagMedian = median(lags.map((l) => l.lagMs));
-  const depth = head != null && fin != null ? Math.max(0, head - fin) : null;
+  const depth = useDepth().value;
 
   const empty = blocks.length === 0;
   return (

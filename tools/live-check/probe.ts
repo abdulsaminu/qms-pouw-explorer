@@ -177,7 +177,8 @@ const sock = !cfg.blockscoutSocketUrl
 // Fallback: if the socket never opens, track arrivals by polling the head (5 s).
 let lastHead = head0 ?? 0;
 const headPoll = setInterval(async () => {
-  if (socketLog.some((s) => s.status === "open")) return;
+  // Fall back whenever the socket is not open now (it may open and later close).
+  if (socketLog.at(-1)?.status === "open") return;
   const h = await safe("eth_blockNumber poll", () => rpc.blockNumber());
   if (h && h > lastHead) {
     for (let x = lastHead + 1; x <= h; x++) track(x);
@@ -186,7 +187,16 @@ const headPoll = setInterval(async () => {
 }, 5_000);
 
 // ---------------------------------------------------------------- 5. finality
-const finality: { t: string; head: number | null; rpcFinalized: number | null; bsFinalityAtRpcFinalized?: string | null; bsFinalityAbove?: string | null }[] = [];
+const finality: {
+  t: string;
+  head: number | null;
+  rpcFinalized: number | null;
+  bsFinalityAtRpcFinalized?: string | null;
+  bsFinalityAbove?: string | null;
+  /** RPC finalized read again after the Blockscout reads. "Blockscout ahead" counts only if this still says so. */
+  rpcFinalizedAfter?: number | null;
+  bsAheadConfirmed?: boolean | null;
+}[] = [];
 let finTick = 0;
 const finPoll = setInterval(async () => {
   finTick++;
@@ -197,6 +207,12 @@ const finPoll = setInterval(async () => {
     const [at, above] = await Promise.all([safe("bs fin", () => bs.block(f)), safe("bs fin+1", () => bs.block(f + 1))]);
     row.bsFinalityAtRpcFinalized = at?.finality ?? null;
     row.bsFinalityAbove = above?.finality ?? null;
+    // The reads are seconds apart; finality may have advanced in between. Re-read the RPC tag
+    // after Blockscout, as the app does, before calling Blockscout "ahead".
+    if (row.bsFinalityAbove === "finalized") {
+      row.rpcFinalizedAfter = await safe("finalized after", () => rpc.finalizedHeight());
+      row.bsAheadConfirmed = row.rpcFinalizedAfter == null ? null : row.rpcFinalizedAfter < f + 1;
+    }
   }
   finality.push(row);
   event("c5_finality", row as unknown as Record<string, unknown>);

@@ -4,25 +4,29 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useFinalized, useWindowBlocks } from "@/hooks/useNetwork";
+import { serverView, useHealth } from "@/hooks/hydration";
+import { useHydrated } from "@/lib/clock";
 import { blockscout, describeError, tracked } from "@/lib/live/clients";
 import { toListBlock, useLive, type ListBlock } from "@/lib/live/store";
 import { formatHeight, shortHash } from "@/lib/format";
 import { Button, Panel } from "../ui/layout";
 import { EvidenceChip, FinalityBadge, Height, LifecycleSteps, PlaceholderBadge, RelativeTime, cx } from "../ui/primitives";
 import { LoadingBlock, Unavailable } from "../ui/states";
-import { DifficultyCell, GasCell, NewBlocksPill, ReplacedTag, RewardCell, useEntering, useFrozenRows } from "./BlockRows";
+import { DifficultyCell, GasCell, IndexingNote, NewBlocksPill, ReplacedTag, RewardCell, useEntering, useFrozenRows } from "./BlockRows";
 
 const PAGE = 50;
 
 /** Older pages come straight from Blockscout; the newest page is the live window. */
 function useOlderPage(cursor: number | null) {
   const fin = useFinalized().data ?? null;
-  const q = useQuery({
+  const hydrated = useHydrated();
+  const raw = useQuery({
     queryKey: ["blockscout", "blocks", cursor],
     enabled: cursor != null,
     queryFn: ({ signal }) => tracked("blockscout", () => blockscout.blocks({ cursor: cursor!, signal })),
     staleTime: 30_000,
   });
+  const q = serverView(raw, hydrated);
   const rows: ListBlock[] = (q.data?.items ?? []).map((raw) =>
     toListBlock({ raw, firstSeenMs: Date.now(), seenUnfinalized: false, replacedHash: null, replacedAtMs: null, fromCache: false }, fin),
   );
@@ -65,9 +69,9 @@ export function BlocksList() {
   const params = useSearchParams();
   const cursorParam = params.get("cursor");
   const cursor = cursorParam && /^\d+$/.test(cursorParam) ? Number(cursorParam) : null;
-  const live = useWindowBlocks(PAGE);
+  const live = useWindowBlocks(PAGE, { holes: true });
   const older = useOlderPage(cursor);
-  const health = useLive((s) => s.health.blockscout);
+  const health = useHealth().blockscout;
   const frozen = useFrozenRows(live);
   const rows = cursor == null ? frozen.shown : older.rows;
   const entering = useEntering(cursor == null ? frozen.shown : []);
@@ -126,7 +130,18 @@ export function BlocksList() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((b) => (
+                  {rows.map((b) =>
+                    b.indexing ? (
+                      <tr key={b.height} className={cx("h-10 border-b border-line", entering.has(b.height) && "row-enter")} data-indexing="true">
+                        <td className="px-3">
+                          <Height h={b.height} glyph />
+                        </td>
+                        <td className="px-3" colSpan={7}>
+                          <IndexingNote />
+                        </td>
+                        <td className="hidden px-3 lg:table-cell" />
+                      </tr>
+                    ) : (
                     <tr key={b.height} className={cx("h-10 border-b border-line hover:bg-raised", entering.has(b.height) && "row-enter")}>
                       <td className="px-3">
                         <span className="inline-flex items-center gap-2">
@@ -165,7 +180,15 @@ export function BlocksList() {
             </div>
             {/* Mobile: two-line rows */}
             <ul className="md:hidden" aria-label="Blocks, newest first">
-              {rows.map((b) => (
+              {rows.map((b) =>
+                b.indexing ? (
+                  <li key={b.height} className="flex items-center gap-3 border-b border-line px-4 py-2.5" data-indexing="true">
+                    <Height h={b.height} glyph className="font-medium" />
+                    <span className="ml-auto">
+                      <IndexingNote />
+                    </span>
+                  </li>
+                ) : (
                 <li key={b.height} className={cx("border-b border-line px-4 py-2.5", entering.has(b.height) && "row-enter")}>
                   <div className="flex items-center gap-2">
                     <Height h={b.height} glyph className="font-medium" />

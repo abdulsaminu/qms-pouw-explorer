@@ -22,10 +22,13 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
-      </head>
       <body>
+        {/*
+          Theme before first paint. Kept out of a hand-written <head>: React 19 hydration of custom
+          <head> children was the source of the intermittent #418 (live finding 3). A parser-blocking
+          inline script as the first body child still runs before anything is painted.
+        */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <Providers>
           <Shell>{children}</Shell>
         </Providers>

@@ -14,7 +14,9 @@
  *   GET  /__control?blockscout=down|up&qubo=down|up&rpc=down|up&mismatch=H&clear=1&reset=1|0&freeze=1|0&unindexed=H&ahead=H
  *        (reset=1 serves a different genesis hash, as after a testnet restart;
  *         unindexed=H: Blockscout answers 404 for block H; ahead=H: Blockscout calls H finalized before the RPC does;
- *         clear=1 removes mismatch, unindexed and ahead)
+ *         clear=1 removes mismatch, unindexed and ahead;
+ *         finstuck=1: the RPC "finalized" tag errors while the head keeps moving;
+ *         gaps=1: Blockscout lists the newest blocks out of order, skipping some heights for ~8 s)
  *
  * Patterns modelled on Testnet 2 (21 Dec 2026 samples): ~10 s blocks
  * (1–41 s), PoUW enrichment 5–50 s after a block appears, finalized ≈ head − 2,
@@ -39,7 +41,7 @@ const REAL_META = Object.fromEntries(
 // ---------------------------------------------------------------- chain model
 const H0 = Number(args.head ?? 180420); // head at start
 const T0 = Math.floor(Date.now() / 1000); // timestamp of H0
-const ctl = { blockscout: "up", qubo: "up", rpc: "up", mismatch: new Set(), unindexed: new Set(), ahead: new Set(), frozen: false, frozenAt: 0, reset: false };
+const ctl = { blockscout: "up", qubo: "up", rpc: "up", mismatch: new Set(), unindexed: new Set(), ahead: new Set(), frozen: false, frozenAt: 0, reset: false, finstuck: false, gaps: false };
 
 const h256 = (s) => "0x" + createHash("sha256").update(s).digest("hex");
 const rnd = (h, salt) => parseInt(createHash("sha256").update(`${salt}:${h}`).digest("hex").slice(0, 8), 16) / 0xffffffff;
@@ -180,6 +182,9 @@ function bsBlock(h) {
   };
 }
 
+/** gaps=1: even heights are indexed late, until 8 s after the next block appears (out-of-order indexing). */
+const late = (h) => ctl.gaps && h % 2 === 0 && nowS() < timestamp(h + 1) + 8;
+
 function quboMeta(h) {
   if (REAL_META[h]) return { ...REAL_META[h], execution_block_hash: blockHash(h), parent_block_root: h256(`pbr:${h}`) };
   const bits = Array.from({ length: 1024 }, (_, i) => (rnd(`${h}:${i}`, "x") < 0.615 ? "1" : "0")).join("");
@@ -215,6 +220,7 @@ function rpc(req) {
     case "eth_blockNumber":
       return ok(hex(head()));
     case "eth_getBlockByNumber":
+      if (ctl.finstuck && (params[0] === "finalized" || params[0] === "safe")) return { jsonrpc: "2.0", id, error: { code: -32000, message: "stand-in: finalized tag unavailable" } };
       return ok(rpcBlock(tag(params[0]), !!params[1]));
     case "eth_getBlockByHash": {
       const want = String(params[0]).toLowerCase();
@@ -250,6 +256,8 @@ function route(req, res) {
       if (url.searchParams.has(k)) ctl[k].add(Number(url.searchParams.get(k)));
     }
     if (url.searchParams.has("reset")) ctl.reset = url.searchParams.get("reset") === "1";
+    if (url.searchParams.has("finstuck")) ctl.finstuck = url.searchParams.get("finstuck") === "1";
+    if (url.searchParams.has("gaps")) ctl.gaps = url.searchParams.get("gaps") === "1";
     if (url.searchParams.has("freeze")) {
       ctl.frozen = url.searchParams.get("freeze") === "1";
       ctl.frozenAt = Date.now() / 1000;
@@ -274,7 +282,7 @@ function route(req, res) {
       const before = url.searchParams.has("block_number") ? Number(url.searchParams.get("block_number")) : head() + 1;
       const top = Math.min(before - 1, head());
       const items = [];
-      for (let h = top; h > top - 50 && h >= 1; h--) items.push(bsBlock(h));
+      for (let h = top; items.length < 50 && h >= 1; h--) if (!late(h)) items.push(bsBlock(h));
       return json(res, 200, { items, next_page_params: items.length === 50 ? { block_number: items[49].height, items_count: 50 } : null });
     }
     let m = /^\/api\/v2\/blocks\/(\d+)\/withdrawals$/.exec(p);
@@ -291,7 +299,7 @@ function route(req, res) {
     if (m) {
       let h = /^\d+$/.test(m[1]) ? Number(m[1]) : -1;
       if (h < 0) for (let x = head(); x >= head() - 2000; x--) if (blockHash(x) === m[1].toLowerCase()) h = x;
-      if (h < 1 || h > head() || ctl.unindexed.has(h)) return json(res, 404, { message: "Not found" });
+      if (h < 1 || h > head() || ctl.unindexed.has(h) || late(h)) return json(res, 404, { message: "Not found" });
       return json(res, 200, bsBlock(h));
     }
     return json(res, 404, { message: "Not found" });

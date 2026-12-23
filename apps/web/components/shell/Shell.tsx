@@ -3,7 +3,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ChevronDown, Moon, Search, Sun, LayoutGrid, Rows3, Activity, Home } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useFinalized, useHead, useLatestDifficulty, useStats } from "@/hooks/useNetwork";
+import { useDepth, useFinalized, useHead, useLatestDifficulty, useStats } from "@/hooks/useNetwork";
+import { DEPTH_STALE_NOTE, type Depth } from "@/lib/depth";
 import { useLive, type SourceHealth, type SourceKey } from "@/lib/live/store";
 import { formatDuration, formatHeight, formatInteger, utc } from "@/lib/format";
 import { NETWORK_CHIP, STANDIN } from "@/lib/network";
@@ -12,6 +13,7 @@ import { CellGlyph, cx } from "../ui/primitives";
 import { Notice } from "../ui/layout";
 import { Tip } from "../ui/Tooltip";
 import { SearchPalette, usePalette } from "./SearchPalette";
+import { useHealth } from "@/hooks/hydration";
 import { LATER_STAGE, NAV, isActive } from "./nav";
 
 // ------------------------------------------------------------ wordmark + chips
@@ -219,8 +221,9 @@ function useStatus() {
   const fin = useFinalized();
   const stats = useStats();
   const difficulty = useLatestDifficulty();
-  const health = useLive((s) => s.health);
-  return { head: head.data, finalized: fin.data, avgMs: stats.data?.average_block_time ?? null, difficulty, health };
+  const health = useHealth();
+  const depth = useDepth();
+  return { head: head.data, finalized: fin.data, avgMs: stats.data?.average_block_time ?? null, difficulty, health, depth };
 }
 
 function Fig({ label, value }: { label: string; value: ReactNode }) {
@@ -232,15 +235,26 @@ function Fig({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+function DepthValue({ d }: { d: Depth }) {
+  if (d.value != null) return <>{d.value}</>;
+  if (d.reason === "loading") return <span className="text-muted">—</span>;
+  return (
+    <Tip content={DEPTH_STALE_NOTE}>
+      <span tabIndex={0} className="text-muted" aria-label={`Unknown. ${DEPTH_STALE_NOTE}`}>
+        —
+      </span>
+    </Tip>
+  );
+}
+
 function StatusStrip() {
   const s = useStatus();
-  const depth = s.head != null && s.finalized != null ? Math.max(0, s.head - s.finalized) : null;
   return (
     <div className="sticky top-14 z-20 hidden h-9 border-b border-line bg-surface md:block" role="region" aria-label="Network status">
       <div className="mx-auto flex h-9 max-w-[1424px] items-center gap-5 overflow-hidden px-6 xl:px-8" aria-live="off">
         <Fig label="Head" value={s.head != null ? <Link href={`/block/${s.head}`}>{formatHeight(s.head)}</Link> : null} />
         <Fig label="Finalized" value={s.finalized != null ? <Link href={`/block/${s.finalized}`}>{formatHeight(s.finalized)}</Link> : null} />
-        <Fig label="Unfinalized depth" value={depth != null ? String(depth) : null} />
+        <Fig label="Unfinalized depth" value={<DepthValue d={s.depth} />} />
         <Fig label="Avg block time" value={s.avgMs != null ? formatDuration(s.avgMs) : null} />
         <span className="hidden lg:inline-flex">
           <Fig label="Difficulty" value={s.difficulty != null ? formatInteger(s.difficulty) : null} />
@@ -291,7 +305,6 @@ function MobileTicker() {
   const s = useStatus();
   const [open, setOpen] = useState(false);
   const worst = SOURCES.some((x) => s.health[x.key].status === "down") ? "down" : SOURCES.every((x) => x.key === "qubo" || s.health[x.key].status === "ok") ? "ok" : "unknown";
-  const depth = s.head != null && s.finalized != null ? Math.max(0, s.head - s.finalized) : null;
   return (
     <div className="relative border-b border-line bg-surface">
       <button type="button" aria-expanded={open} aria-controls="status-sheet" onClick={() => setOpen(!open)} className="flex h-8 w-full items-center gap-4 px-4">
@@ -304,7 +317,7 @@ function MobileTicker() {
       </button>
       {open && (
         <div id="status-sheet" className="absolute inset-x-0 top-8 z-40 grid grid-cols-2 gap-3 border-b border-line bg-surface px-4 py-3">
-          <Fig label="Depth" value={depth != null ? String(depth) : null} />
+          <Fig label="Depth" value={<DepthValue d={s.depth} />} />
           <Fig label="Avg block" value={s.avgMs != null ? formatDuration(s.avgMs) : null} />
           <Fig label="Difficulty" value={s.difficulty != null ? formatInteger(s.difficulty) : null} />
           <span />

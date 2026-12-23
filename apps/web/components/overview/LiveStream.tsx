@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useWindowBlocks } from "@/hooks/useNetwork";
+import { useHealth } from "@/hooks/hydration";
 import { useLive } from "@/lib/live/store";
 import { describeError } from "@/lib/live/clients";
 import { Panel } from "../ui/layout";
@@ -10,8 +11,8 @@ import { NewBlocksPill, StreamRow, useEntering, useFrozenRows } from "../blocks/
 
 /** Last 12 blocks (6 on mobile, by CSS), newest first, updating live. */
 export function LiveStream() {
-  const rows = useWindowBlocks(12);
-  const health = useLive((s) => s.health.blockscout);
+  const rows = useWindowBlocks(12, { holes: true });
+  const health = useHealth().blockscout;
   const { shown, queued, hold, release } = useFrozenRows(rows);
   const entering = useEntering(shown);
   const checkAgain = () => useLive.getState().requestRefresh();

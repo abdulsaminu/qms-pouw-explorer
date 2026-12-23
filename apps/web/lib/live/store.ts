@@ -139,6 +139,12 @@ export type Lifecycle = "produced" | "enriched" | "finalized";
 /** A window block prepared for display. All amounts stay bigint. */
 export interface ListBlock {
   height: number;
+  /**
+   * A height inside the window that Blockscout has not listed yet while it
+   * lists later ones (out-of-order indexing, live finding 5). Only height and
+   * finality are known; the row says "Waiting for Blockscout".
+   */
+  indexing?: true;
   hash: string;
   timestamp: number;
   miner: string;
@@ -183,5 +189,45 @@ export function toListBlock(e: WindowEntry, finalized: number | null): ListBlock
     replacedHash: e.replacedHash,
     replacedAtMs: e.replacedAtMs,
     raw: r,
+  };
+}
+
+/** Newest heights in which a missing block is treated as "not indexed yet" rather than a backfill gap. */
+export const HOLE_DEPTH = 60;
+
+/** Heights missing between listed blocks near the top of the window, newest first. */
+export function windowHoles(heights: readonly number[]): number[] {
+  if (!heights.length) return [];
+  const have = new Set(heights);
+  const top = Math.max(...heights);
+  const out: number[] = [];
+  for (let h = top - 1; h > top - HOLE_DEPTH && h > 0; h--) if (!have.has(h)) out.push(h);
+  // Only holes with a listed block below them: below the lowest listed height is backfill, not a hole.
+  const low = Math.min(...heights);
+  return out.filter((h) => h > low);
+}
+
+export function placeholderBlock(height: number, finalized: number | null, firstSeenMs: number): ListBlock {
+  const fin = finalized != null && height <= finalized;
+  return {
+    height,
+    indexing: true,
+    hash: "",
+    timestamp: 0,
+    miner: "",
+    txCount: 0,
+    gasUsed: 0n,
+    gasLimit: 0n,
+    difficulty: null,
+    nonceValue: null,
+    rewards: null,
+    enriched: false,
+    finalized: fin,
+    finalityKnown: finalized != null,
+    lifecycle: fin ? "finalized" : "produced",
+    firstSeenMs,
+    replacedHash: null,
+    replacedAtMs: null,
+    raw: null as unknown as RawBsBlock,
   };
 }

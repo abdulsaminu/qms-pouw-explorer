@@ -6,7 +6,9 @@ import { useFinalized, useGenesisCheck, useHead, useStats } from "@/hooks/useNet
 import { blockscout, tracked } from "@/lib/live/clients";
 import { startCoordinator, type Coordinator, type Message, type Snapshot } from "@/lib/live/coordinator";
 import { loadFinalized, saveFinalized } from "@/lib/live/idb";
-import { useLive } from "@/lib/live/store";
+import { useLive, windowHoles } from "@/lib/live/store";
+
+const HOLE_RECHECKS = [3_000, 10_000, 20_000];
 import { CADENCE, NETWORK } from "@/lib/network";
 
 const visible = () => typeof document === "undefined" || document.visibilityState === "visible";
@@ -317,6 +319,42 @@ export function LiveEngine() {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, active]);
+
+  // Holes (live finding 5): Blockscout listed a later block first. Re-read just that height at
+  // +3 / +10 / +20 s instead of waiting for the next newest-page refresh. Bounded; leader only.
+  const holeTimers = useRef(new Map<number, ReturnType<typeof setTimeout>[]>());
+  useEffect(() => {
+    if (!active) return;
+    const heights = Object.keys(useLive.getState().blocks).map(Number);
+    const holes = windowHoles(heights);
+    for (const [h, timers] of holeTimers.current)
+      if (!holes.includes(h)) {
+        timers.forEach(clearTimeout);
+        holeTimers.current.delete(h);
+      }
+    for (const h of holes.slice(0, 5)) {
+      if (holeTimers.current.has(h)) continue;
+      const timers = HOLE_RECHECKS.map((ms) =>
+        setTimeout(async () => {
+          if (!activeRef.current || !visible() || useLive.getState().blocks[h]) return;
+          try {
+            merge([await tracked("blockscout", () => blockscout.block(h))]);
+          } catch {
+            /* still not indexed: the next re-check or the newest-page refresh will find it */
+          }
+        }, ms),
+      );
+      holeTimers.current.set(h, timers);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version, active]);
+  useEffect(
+    () => () => {
+      for (const t of holeTimers.current.values()) t.forEach(clearTimeout);
+      holeTimers.current.clear();
+    },
+    [],
+  );
 
   // Finality transitions: measure lag, persist finalized + enriched blocks.
   useEffect(() => {

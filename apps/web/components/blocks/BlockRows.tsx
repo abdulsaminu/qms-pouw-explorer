@@ -5,6 +5,7 @@ import { formatInteger, formatPercent, shortHash } from "@/lib/format";
 import { useNow } from "@/lib/clock";
 import { Amount, FinalityBadge, Height, LifecycleSteps, RelativeTime, cx } from "../ui/primitives";
 import { Pending } from "../ui/states";
+import { Clock } from "lucide-react";
 import { Tip } from "../ui/Tooltip";
 
 /**
@@ -71,7 +72,28 @@ export function GasCell({ b }: { b: ListBlock }) {
 }
 
 /** Live stream row (Overview): height, age, miner, txs, difficulty, lifecycle, QUBO glyph. */
+/** Live finding 5: a height Blockscout has not listed yet while it lists later ones. */
+export function IndexingNote() {
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted">
+      <Clock size={12} strokeWidth={1.5} aria-hidden />
+      Waiting for Blockscout
+    </span>
+  );
+}
+
 export function StreamRow({ b, entering, onCheck }: { b: ListBlock; entering: boolean; onCheck: () => void }) {
+  if (b.indexing)
+    return (
+      <tr className={cx("h-10 border-b border-line last:border-b-0", entering && "row-enter")} data-indexing="true">
+        <td className="px-3">
+          <Height h={b.height} glyph />
+        </td>
+        <td className="px-3" colSpan={5}>
+          <IndexingNote />
+        </td>
+      </tr>
+    );
   return (
     <tr className={cx("h-10 border-b border-line last:border-b-0 hover:bg-raised", entering && "row-enter")}>
       <td className="px-3">

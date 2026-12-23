@@ -2,6 +2,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { quboSummary } from "@qms-pouw/qms-data";
 import { qubo, tracked } from "@/lib/live/clients";
+import { useHydrated } from "@/lib/clock";
+import { serverView } from "./hydration";
 
 /**
  * QUBO metadata for one block, on demand, through this explorer's proxy.
@@ -10,7 +12,8 @@ import { qubo, tracked } from "@/lib/live/clients";
  * which arrives with the QUBO Explorer stage.
  */
 export function useQuboMeta(height: number | null | undefined, opts: { enabled?: boolean; finalized?: boolean } = {}) {
-  return useQuery({
+  const hydrated = useHydrated();
+  const q = useQuery({
     queryKey: ["qubo", "meta", height],
     enabled: height != null && (opts.enabled ?? true),
     queryFn: async ({ signal }) => {
@@ -20,4 +23,5 @@ export function useQuboMeta(height: number | null | undefined, opts: { enabled?:
     staleTime: opts.finalized ? Infinity : 10_000,
     gcTime: 10 * 60_000,
   });
+  return serverView(q, hydrated);
 }

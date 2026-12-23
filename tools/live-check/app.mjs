@@ -36,6 +36,7 @@ const event = (kind, data = {}) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const QMS = /(rpc\.testnet\.qms\.finance|testnet\.qmsscan\.io)/;
+let wsOpened = 0;
 
 const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: "127.0.0.1,localhost" } : undefined;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", ...(proxy ? { proxy } : {}) });
@@ -59,6 +60,7 @@ function instrument(page, tab) {
   });
   page.on("requestfailed", (r) => appendFileSync(LOG, JSON.stringify({ ...r.__rec, failed: r.failure()?.errorText ?? "failed", ms: Date.now() - r.__t }) + "\n"));
   page.on("websocket", (ws) => {
+    wsOpened++;
     event("websocket_open", { tab, url: ws.url() });
     let frames = 0;
     ws.on("framereceived", (f) => {
@@ -84,7 +86,7 @@ instrument(a, "A");
 await a.goto(`${BASE}/`);
 event("overview_loaded");
 await a.getByText(/Last 500 blocks/).first().waitFor({ timeout: 120_000 }).catch(() => event("window_not_full_in_120s"));
-event("window", { caption: await text(a, "text=/Last \\d+ blocks/"), role: await role(a), socket: await a.evaluate(() => document.documentElement.dataset.pollRole) });
+event("window", { caption: await text(a, "text=/Last \\d+ blocks/"), role: await role(a), websocketsOpened: wsOpened });
 await sleep(5_000);
 await shot(a, "live-overview-1440");
 const fin = Number(String(await text(a, "[aria-label='Network status'] a >> nth=1")).replace(/,/g, ""));
@@ -147,7 +149,11 @@ async function waitHealth(label, state, ms) {
 }
 // Blockscout REST outage
 await ctx.route(/testnet\.qmsscan\.io\/api\/v2\//, (r) => r.abort("connectionrefused"));
-event("fault_on", { target: "Blockscout REST (browser-side abort)" });
+// Also refuse the Blockscout socket: new connections never reach the server, and the open one is closed by a reload.
+let wsBlocked = true;
+await ctx.routeWebSocket(/testnet\.qmsscan\.io/, (ws) => (wsBlocked ? ws.close({ code: 1011, reason: "fault injection" }) : ws.connectToServer()));
+await a.reload();
+event("fault_on", { target: "Blockscout REST and WebSocket (browser-side)" });
 const bsDown = await waitHealth("Blockscout", "unavailable", 45_000);
 event("blockscout_marked_unavailable_after_s", { s: bsDown });
 await sleep(15_000);
@@ -158,7 +164,8 @@ await shot(a, "live-outage-blockscout-block-page");
 await a.goto(`${BASE}/`);
 await sleep(3_000);
 await ctx.unroute(/testnet\.qmsscan\.io\/api\/v2\//);
-event("fault_off", { target: "Blockscout REST" });
+wsBlocked = false; // later socket connections pass straight through to Blockscout
+event("fault_off", { target: "Blockscout REST and WebSocket" });
 const bsUp = await waitHealth("Blockscout", "responding", 60_000);
 event("blockscout_recovered_after_s", { s: bsUp });
 await sleep(8_000);
