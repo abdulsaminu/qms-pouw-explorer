@@ -4,6 +4,7 @@ import {
   formatQms,
   isEnriched,
   mergeBlock,
+  FINALITY_CONFIRM_MS,
   networkHead,
   normaliseHeader,
   reconcileWithdrawals,
@@ -133,6 +134,21 @@ describe("mergeBlock", () => {
     const b = mergeBlock({ header, explorer, finalizedHeight: 179950 });
     expect(b.checks.find((c) => c.id === "finality_blockscout")).toMatchObject({ kind: "hard", result: "mismatch" });
     expect(b.mismatch).toBe(true);
+  });
+
+  it("explorer finality ahead of an RPC reading that is not newer: waits, then a later reading decides", async () => {
+    const { header, explorer } = await block179956();
+    const at = (finalizedFetchedMs: number, finalizedHeight = 179950) =>
+      mergeBlock({ header, explorer, finalizedHeight, explorerFinalityMs: 100_000, finalizedFetchedMs });
+    const check = (b: ReturnType<typeof at>) => b.checks.find((c) => c.id === "finality_blockscout");
+    for (const t of [91_000, 100_000, 100_000 + FINALITY_CONFIRM_MS - 1]) {
+      expect(check(at(t))).toMatchObject({ kind: "diagnostic", result: "not_available" });
+      expect(at(t).mismatch).toBe(false);
+      expect(at(t).finality).toBe("unfinalized"); // the RPC tag stays canonical
+    }
+    expect(check(at(110_000, 179984))).toMatchObject({ result: "pass" });
+    expect(check(at(100_000 + FINALITY_CONFIRM_MS))).toMatchObject({ kind: "hard", result: "mismatch" });
+    expect(at(110_000).mismatch).toBe(true);
   });
 
   it("header only: produced, no checks", async () => {

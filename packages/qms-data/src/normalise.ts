@@ -207,14 +207,23 @@ export interface MergeInput {
   qubo?: RawQuboMeta | null | undefined;
   /** RPC finalized height at the time of merging. */
   finalizedHeight?: number | null | undefined;
+  /**
+   * When Blockscout's finality was first read and when the RPC finalized height was last read (ms).
+   * With both, a finality conflict is only reported once a later RPC reading confirms it.
+   */
+  explorerFinalityMs?: number | null | undefined;
+  finalizedFetchedMs?: number | null | undefined;
 }
+
+/** An RPC finalized reading must be this much newer than the Blockscout one to contradict it (covers requests in flight). */
+export const FINALITY_CONFIRM_MS = 5_000;
 
 /**
  * Merges the three sources into one PoUWBlock. Each field has one canonical
  * source; the others are used only for cross-checks. A failed check never
  * hides data: it sets `mismatch` and is listed in `checks`.
  */
-export function mergeBlock({ header, explorer, qubo, finalizedHeight }: MergeInput): PoUWBlock {
+export function mergeBlock({ header, explorer, qubo, finalizedHeight, explorerFinalityMs, finalizedFetchedMs }: MergeInput): PoUWBlock {
   const finality: FinalityStatus = finalizedHeight != null && header.height <= finalizedHeight ? "finalized" : "unfinalized";
   const enriched = explorer ? isEnriched(explorer) : false;
   const state: BlockState = finality === "finalized" ? "finalized" : enriched ? "enriched" : "produced";
@@ -229,7 +238,11 @@ export function mergeBlock({ header, explorer, qubo, finalizedHeight }: MergeInp
         check("burnt_fees", "diagnostic", (header.baseFeePerGas * header.gasUsed).toString(), BigInt(explorer.burnt_fees).toString(), "base fee × gas used"),
       );
     // Blockscout may lag behind the RPC finalized tag (a diagnostic), but must never be ahead of it.
-    if (explorer.finality === "finalized" && finality === "unfinalized")
+    // The two are read at different times, so an RPC reading that is not clearly newer proves nothing.
+    const unconfirmed = explorerFinalityMs != null && finalizedFetchedMs != null && finalizedFetchedMs < explorerFinalityMs + FINALITY_CONFIRM_MS;
+    if (explorer.finality === "finalized" && finality === "unfinalized" && unconfirmed)
+      checks.push({ ...check("finality_blockscout", "diagnostic", finality, explorer.finality), result: "not_available", note: "waiting for a newer RPC finalized reading" });
+    else if (explorer.finality === "finalized" && finality === "unfinalized")
       checks.push(check("finality_blockscout", "hard", finality, explorer.finality, "explorer reports finality the RPC tag does not"));
     else if (explorer.finality !== finality && finalizedHeight != null)
       checks.push({ ...check("finality_blockscout", "diagnostic", finality, explorer.finality), result: "mismatch", note: "explorer finality lags the RPC tag" });

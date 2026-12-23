@@ -1,9 +1,9 @@
 "use client";
-import { useQuery, type Query } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { isEnriched, isQmsDataError, mergeBlock, normaliseHeader, type PoUWBlock, type RawBsBlock, type RawRpcBlock } from "@qms-pouw/qms-data";
 import { useMemo } from "react";
 import { blockscout, rpc, tracked } from "@/lib/live/clients";
-import { CADENCE } from "@/lib/network";
+import { awaitingIndex, explorerInterval, nearHead } from "@/lib/blockRefetch";
 import { useFinalized, useHead } from "./useNetwork";
 import { useQuboMeta } from "./useQubo";
 
@@ -13,25 +13,17 @@ export interface BlockInitial {
   fetchedMs: number;
 }
 
-/**
- * Enrichment re-checks for a pending block: +10, +20, +40, +60 s after it was
- * first fetched here, then stop ("Still pending" offers Check again).
- */
-function enrichmentInterval(q: Query<RawBsBlock, Error, RawBsBlock, readonly unknown[]>): number | false {
-  const d = q.state.data;
-  if (!d || isEnriched(d)) return false;
-  const first = (q.meta as { first?: number } | undefined)?.first ?? q.state.dataUpdatedAt;
-  const age = Date.now() - first;
-  const next = CADENCE.enrichment.find((o) => o > age);
-  return next != null ? next - age : false;
-}
-
 export function useBlockDetail(height: number, initial?: BlockInitial | null, opts: { qubo?: boolean; next?: boolean } = {}) {
   const fin = useFinalized();
   const head = useHead();
   const finalized = fin.data ?? null;
   const isFinal = finalized != null && height <= finalized;
-  const firstFetch = useMemo(() => Date.now(), []);
+  const near = nearHead(height, head.data ?? null);
+  // Per height: the page component stays mounted when navigating between blocks.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const firstFetch = useMemo(() => Date.now(), [height]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const finalSince = useMemo(() => (isFinal ? Date.now() : null), [height, isFinal]);
 
   const rpcQ = useQuery({
     queryKey: ["rpc", "block", height, "full"],
@@ -45,10 +37,14 @@ export function useBlockDetail(height: number, initial?: BlockInitial | null, op
     queryFn: ({ signal }) => tracked("blockscout", () => blockscout.block(height, signal)),
     ...(initial?.explorer ? { initialData: initial.explorer, initialDataUpdatedAt: initial.fetchedMs } : {}),
     staleTime: (q) => (q.state.data && isEnriched(q.state.data) && isFinal ? Infinity : 5_000),
-    refetchInterval: enrichmentInterval,
-    meta: { first: firstFetch },
+    refetchInterval: (q) =>
+      explorerInterval({ data: q.state.data, error: q.state.error, nearHead: near, firstMs: firstFetch, finalSinceMs: finalSince, now: Date.now() }),
     enabled: rpcQ.isSuccess || rpcQ.isError,
   });
+  // When this page first read Blockscout's current finality. Finality never reverts, so later
+  // re-reads (enrichment) must not postpone the comparison with the RPC tag.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const explorerFinalityMs = useMemo(() => bsQ.dataUpdatedAt || null, [height, bsQ.data?.finality]);
   const meta = useQuboMeta(height, { enabled: !!opts.qubo && rpcQ.isSuccess, finalized: isFinal });
 
   // Withdrawals paid in block N+1 (for the reconciliation strip).
@@ -63,14 +59,16 @@ export function useBlockDetail(height: number, initial?: BlockInitial | null, op
   const block: PoUWBlock | null = useMemo(() => {
     if (!rpcQ.data) return null;
     // Before hydration completes, render only what the server had (initial data, finality unknown).
-    return mergeBlock({ header: normaliseHeader(rpcQ.data), explorer: bsQ.data ?? null, qubo: meta.data?.raw ?? null, finalizedHeight: finalized });
-  }, [rpcQ.data, bsQ.data, meta.data, finalized]);
+    return mergeBlock({ header: normaliseHeader(rpcQ.data), explorer: bsQ.data ?? null, qubo: meta.data?.raw ?? null, finalizedHeight: finalized, explorerFinalityMs, finalizedFetchedMs: fin.dataUpdatedAt || null });
+  }, [rpcQ.data, bsQ.data, explorerFinalityMs, meta.data, finalized, fin.dataUpdatedAt]);
 
   return {
     block,
     raw: rpcQ.data ?? null,
     rpcQ,
     bsQ,
+    /** Blockscout has not indexed this new block yet; re-checks are scheduled. */
+    indexing: awaitingIndex(bsQ.error, bsQ.errorUpdatedAt, near, firstFetch),
     meta,
     nextQ,
     head: headH,

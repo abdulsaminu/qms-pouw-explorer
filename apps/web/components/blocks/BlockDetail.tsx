@@ -188,7 +188,7 @@ function OverviewTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
         {b.mismatch && <Mismatch title="Sources disagree about this block" items={mismatchItems(b)} />}
         <Panel title="Cross-checks" chip={<EvidenceChip kind="analysis" />} as="div">
           {b.checks.length === 0 ? (
-            <p className="text-[13px] text-muted">Waiting for Blockscout.</p>
+            d.bsQ.isError && !d.indexing ? null : <p className="text-[13px] text-muted">Waiting for Blockscout.</p>
           ) : (
             <ul>{b.checks.map(checkLine)}</ul>
           )}
@@ -201,7 +201,7 @@ function OverviewTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
               ))}
             </div>
           )}
-          {d.bsQ.isError && <div className="mt-3"><Unavailable reason={describeError(d.bsQ.error)} onRetry={() => void d.bsQ.refetch()} compact /></div>}
+          {d.bsQ.isError && !d.indexing && <div className="mt-3"><Unavailable reason={describeError(d.bsQ.error)} onRetry={() => void d.bsQ.refetch()} compact /></div>}
           <p className="mt-3 text-[12px] text-muted">QUBO checks run when the Mining tab loads QUBO metadata.</p>
         </Panel>
       </div>
@@ -215,7 +215,7 @@ function MiningTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
     <div className="grid gap-4 md:gap-6 xl:grid-cols-12">
       <Panel title="Mining" chip={<EvidenceChip kind="observed" />} className="xl:col-span-5" as="div">
         {!b.enriched ? (
-          d.bsQ.isError ? (
+          d.bsQ.isError && !d.indexing ? (
             <Unavailable reason={describeError(d.bsQ.error)} onRetry={() => void d.bsQ.refetch()} />
           ) : (
             <Pending sinceMs={b.timestamp * 1000} onCheck={() => void d.bsQ.refetch()} />
@@ -379,7 +379,7 @@ function RewardsTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
   if (!b.enriched || !b.rewards)
     return (
       <Panel title="Rewards & withdrawals" as="div">
-        {d.bsQ.isError ? <Unavailable reason={describeError(d.bsQ.error)} onRetry={() => void d.bsQ.refetch()} /> : <Pending sinceMs={b.timestamp * 1000} onCheck={() => void d.bsQ.refetch()} />}
+        {d.bsQ.isError && !d.indexing ? <Unavailable reason={describeError(d.bsQ.error)} onRetry={() => void d.bsQ.refetch()} /> : <Pending sinceMs={b.timestamp * 1000} onCheck={() => void d.bsQ.refetch()} />}
       </Panel>
     );
   const r = b.rewards;

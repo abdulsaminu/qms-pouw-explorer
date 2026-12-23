@@ -12,6 +12,7 @@ export {
   rewardAllocation,
   quboSummary,
   mergeBlock,
+  FINALITY_CONFIRM_MS,
   networkHead,
   reconcileWithdrawals,
   type BlockHeader,

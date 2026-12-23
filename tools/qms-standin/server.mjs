@@ -11,8 +11,10 @@
  *   GET  /api/v2/blocks[?type=block&block_number=N]   (cursor: heights < N)
  *   GET  /api/v2/blocks/{n|hash}   GET /api/v2/blocks/{n}/withdrawals   GET /api/v2/stats
  *   GET|HEAD /v1/blocks/{h}/qubo[/instance]
- *   GET  /__control?blockscout=down|up&qubo=down|up&rpc=down|up&mismatch=H&clear=1&reset=1|0&freeze=1|0
- *        (reset=1 serves a different genesis hash, as after a testnet restart)
+ *   GET  /__control?blockscout=down|up&qubo=down|up&rpc=down|up&mismatch=H&clear=1&reset=1|0&freeze=1|0&unindexed=H&ahead=H
+ *        (reset=1 serves a different genesis hash, as after a testnet restart;
+ *         unindexed=H: Blockscout answers 404 for block H; ahead=H: Blockscout calls H finalized before the RPC does;
+ *         clear=1 removes mismatch, unindexed and ahead)
  *
  * Patterns modelled on Testnet 2 (21 Dec 2026 samples): ~10 s blocks
  * (1–41 s), PoUW enrichment 5–50 s after a block appears, finalized ≈ head − 2,
@@ -37,7 +39,7 @@ const REAL_META = Object.fromEntries(
 // ---------------------------------------------------------------- chain model
 const H0 = Number(args.head ?? 180420); // head at start
 const T0 = Math.floor(Date.now() / 1000); // timestamp of H0
-const ctl = { blockscout: "up", qubo: "up", rpc: "up", mismatch: new Set(), frozen: false, frozenAt: 0, reset: false };
+const ctl = { blockscout: "up", qubo: "up", rpc: "up", mismatch: new Set(), unindexed: new Set(), ahead: new Set(), frozen: false, frozenAt: 0, reset: false };
 
 const h256 = (s) => "0x" + createHash("sha256").update(s).digest("hex");
 const rnd = (h, salt) => parseInt(createHash("sha256").update(`${salt}:${h}`).digest("hex").slice(0, 8), 16) / 0xffffffff;
@@ -146,7 +148,7 @@ function rpcBlock(h, full) {
 function bsBlock(h) {
   const e = enriched(h);
   const r = rewards(h);
-  const fin = h <= finalized() ? "finalized" : "unfinalized";
+  const fin = h <= finalized() || ctl.ahead.has(h) ? "finalized" : "unfinalized";
   const hash = ctl.mismatch.has(h) ? h256(`mismatch:${h}`) : blockHash(h);
   const pf = priorityFee(h);
   return {
@@ -243,14 +245,16 @@ function route(req, res) {
   }
   if (p === "/__control") {
     for (const k of ["blockscout", "qubo", "rpc"]) if (url.searchParams.has(k)) ctl[k] = url.searchParams.get(k);
-    if (url.searchParams.has("mismatch")) ctl.mismatch.add(Number(url.searchParams.get("mismatch")));
-    if (url.searchParams.has("clear")) ctl.mismatch.clear();
+    for (const k of ["mismatch", "unindexed", "ahead"]) {
+      if (url.searchParams.has("clear")) ctl[k].clear();
+      if (url.searchParams.has(k)) ctl[k].add(Number(url.searchParams.get(k)));
+    }
     if (url.searchParams.has("reset")) ctl.reset = url.searchParams.get("reset") === "1";
     if (url.searchParams.has("freeze")) {
       ctl.frozen = url.searchParams.get("freeze") === "1";
       ctl.frozenAt = Date.now() / 1000;
     }
-    return json(res, 200, { ...ctl, mismatch: [...ctl.mismatch], head: head(), finalized: finalized() });
+    return json(res, 200, { ...ctl, mismatch: [...ctl.mismatch], unindexed: [...ctl.unindexed], ahead: [...ctl.ahead], head: head(), finalized: finalized() });
   }
   if (p === "/rpc" && req.method === "POST") {
     if (ctl.rpc === "down") return json(res, 503, { error: "rpc down" });
@@ -287,7 +291,7 @@ function route(req, res) {
     if (m) {
       let h = /^\d+$/.test(m[1]) ? Number(m[1]) : -1;
       if (h < 0) for (let x = head(); x >= head() - 2000; x--) if (blockHash(x) === m[1].toLowerCase()) h = x;
-      if (h < 1 || h > head()) return json(res, 404, { message: "Not found" });
+      if (h < 1 || h > head() || ctl.unindexed.has(h)) return json(res, 404, { message: "Not found" });
       return json(res, 200, bsBlock(h));
     }
     return json(res, 404, { message: "Not found" });

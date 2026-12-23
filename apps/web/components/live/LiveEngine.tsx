@@ -186,7 +186,7 @@ export function LiveEngine() {
   useEffect(() => {
     if (finalized != null) post({ type: "finalized", v: finalized, at: finQ.dataUpdatedAt });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [finalized, active]);
+  }, [finQ.dataUpdatedAt, active]);
   useEffect(() => {
     if (statsQ.data) post({ type: "stats", v: statsQ.data, at: statsQ.dataUpdatedAt });
     // eslint-disable-next-line react-hooks/exhaustive-deps
