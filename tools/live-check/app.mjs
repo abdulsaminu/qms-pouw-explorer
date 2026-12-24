@@ -102,6 +102,10 @@ if (H) {
     await sleep(5_000);
     await shot(a, `live-block-${tab}-1440`);
   }
+  // The cross-checks live on the Overview tab; the loop above ends on Transactions.
+  await a.goto(`${BASE}/block/${H}`);
+  await a.getByText("Cross-checks").first().waitFor({ timeout: 15_000 }).catch(() => {});
+  await sleep(3_000);
   const checks = await a.locator("li", { hasText: /RPC vs/ }).allInnerTexts().catch(() => []);
   event("block_page_checks", { height: H, checks });
 }

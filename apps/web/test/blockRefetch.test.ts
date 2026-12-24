@@ -18,8 +18,8 @@ describe("Blockscout re-checks on a block page", () => {
     expect(at(200, { error: network })).toBe(false);
     expect(at(200)).toBe(false);
   });
-  it("unenriched keeps the approved schedule", () => {
-    expect([200, 10_200, 60_200].map((a) => at(a, { data: pending }))).toEqual([9_800, 9_800, false]);
+  it("unenriched keeps the approved schedule, then re-checks at 2 and 5 min", () => {
+    expect([200, 10_200, 60_200, 120_200, 300_200].map((a) => at(a, { data: pending }))).toEqual([9_800, 9_800, 59_800, 179_800, false]);
   });
   it("enriched: refreshes finality only while it lags the RPC tag, for a minute", () => {
     expect(at(90_000, { data: enriched })).toBe(false);

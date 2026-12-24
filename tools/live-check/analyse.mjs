@@ -38,8 +38,10 @@ if (probe) {
   p(`Pushes received: ${pevt.filter((e) => e.kind === "c3_push").length}`);
   p("## 4. Arrival and enrichment (seconds after block timestamp)");
   const c4 = pevt.filter((e) => e.kind === "c4_block");
-  const en = c4.map((e) => Number(e.enrichedWithinS)).filter(Number.isFinite);
-  const pl = c4.map((e) => Number(e.pushLagS)).filter(Number.isFinite);
+  // null means "not seen": Number(null) is 0, which counted a never-enriched block as enriched at 0 s.
+  const num = (v) => (v == null || v === "" ? NaN : Number(v));
+  const en = c4.map((e) => num(e.enrichedWithinS)).filter(Number.isFinite);
+  const pl = c4.map((e) => num(e.pushLagS)).filter(Number.isFinite);
   p(`Blocks: ${c4.length}; enriched seen: ${en.length}; never enriched within window: ${c4.length - en.length}`);
   p(`Push lag median ${median(pl)} s (${range(pl)})`);
   p(`Enriched by (upper bound) median ${median(en)} s (${range(en)}); RPC/Blockscout hash agreement: ${c4.filter((e) => e.hashAgree === true).length}/${c4.length}`);
