@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { ChevronDown, Moon, Search, Sun, LayoutGrid, Rows3, Activity, Home } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDepth, useFinalized, useHead, useLatestDifficulty, useStats } from "@/hooks/useNetwork";
-import { DEPTH_STALE_NOTE, type Depth } from "@/lib/depth";
+import { DEPTH_NOTE, DEPTH_STALE_NOTE, type Depth } from "@/lib/depth";
 import { useLive, type SourceHealth, type SourceKey } from "@/lib/live/store";
 import { formatDuration, formatHeight, formatInteger, utc } from "@/lib/format";
 import { NETWORK_CHIP, STANDIN } from "@/lib/network";
@@ -236,7 +236,12 @@ function Fig({ label, value }: { label: string; value: ReactNode }) {
 }
 
 function DepthValue({ d }: { d: Depth }) {
-  if (d.value != null) return <>{d.value}</>;
+  if (d.value != null)
+    return (
+      <Tip content={DEPTH_NOTE}>
+        <span tabIndex={0}>{d.value}</span>
+      </Tip>
+    );
   if (d.reason === "loading") return <span className="text-muted">—</span>;
   return (
     <Tip content={DEPTH_STALE_NOTE}>

@@ -84,6 +84,11 @@ export function createRpcClient(cfg: NetworkConfig, o: RpcClientOptions = {}) {
     async finalizedHeight(): Promise<number> {
       return normaliseHeader(await rawBlock("finalized")).height;
     },
+    /** Finalized and head heights read in one batched HTTP request, so their difference is meaningful. */
+    async finalizedAndHead(): Promise<{ finalized: number; head: number }> {
+      const [finalized, head] = await Promise.all([this.finalizedHeight(), this.blockNumber()]);
+      return { finalized, head };
+    },
     async safeHeight(): Promise<number> {
       return normaliseHeader(await rawBlock("safe")).height;
     },

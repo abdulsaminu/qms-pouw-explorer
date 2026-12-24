@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { useFinalized, useGenesisCheck, useHead, useStats } from "@/hooks/useNetwork";
 import { blockscout, tracked } from "@/lib/live/clients";
 import { startCoordinator, type Coordinator, type Message, type Snapshot } from "@/lib/live/coordinator";
+import type { FinalizedReading } from "@/lib/depth";
 import { loadFinalized, saveFinalized } from "@/lib/live/idb";
 import { useLive, windowHoles } from "@/lib/live/store";
 
@@ -80,12 +81,13 @@ export function LiveEngine() {
     const snapshot = (): Snapshot => {
       const s = useLive.getState();
       const hs = qc.getQueryState<number>(["rpc", "head"]);
-      const fs = qc.getQueryState<number>(["rpc", "finalized"]);
+      const fs = qc.getQueryState<FinalizedReading>(["rpc", "finalized"]);
       const ss = qc.getQueryState<RawBsStats>(["blockscout", "stats"]);
       return {
         head: hs?.data ?? null,
         headAt: hs?.dataUpdatedAt ?? 0,
-        finalized: fs?.data ?? null,
+        finalized: fs?.data?.finalized ?? null,
+        finalizedHead: fs?.data?.head ?? null,
         finalizedAt: fs?.dataUpdatedAt ?? 0,
         stats: ss?.data ?? null,
         statsAt: ss?.dataUpdatedAt ?? 0,
@@ -114,7 +116,7 @@ export function LiveEngine() {
           if (m.to !== from.tabId) return;
           const s = m.snap;
           if (s.head != null) qc.setQueryData(["rpc", "head"], s.head, { updatedAt: s.headAt });
-          if (s.finalized != null) qc.setQueryData(["rpc", "finalized"], s.finalized, { updatedAt: s.finalizedAt });
+          if (s.finalized != null) qc.setQueryData<FinalizedReading>(["rpc", "finalized"], { finalized: s.finalized, head: s.finalizedHead ?? null }, { updatedAt: s.finalizedAt });
           if (s.stats) qc.setQueryData(["blockscout", "stats"], s.stats, { updatedAt: s.statsAt });
           st.mergeBlocks(s.blocks, s.finalized);
           useLive.setState({ lags: s.lags, health: s.health, backfillDone: s.backfillDone });
@@ -125,7 +127,7 @@ export function LiveEngine() {
           qc.setQueryData(["rpc", "head"], m.v, { updatedAt: m.at });
           return;
         case "finalized":
-          qc.setQueryData(["rpc", "finalized"], m.v, { updatedAt: m.at });
+          qc.setQueryData<FinalizedReading>(["rpc", "finalized"], { finalized: m.v, head: m.head ?? null }, { updatedAt: m.at });
           return;
         case "stats":
           qc.setQueryData(["blockscout", "stats"], m.v, { updatedAt: m.at });
@@ -186,7 +188,9 @@ export function LiveEngine() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [head, active]);
   useEffect(() => {
-    if (finalized != null) post({ type: "finalized", v: finalized, at: finQ.dataUpdatedAt });
+    if (finalized == null) return;
+    const head = qc.getQueryData<FinalizedReading>(["rpc", "finalized"])?.head ?? null;
+    post({ type: "finalized", v: finalized, head, at: finQ.dataUpdatedAt });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finQ.dataUpdatedAt, active]);
   useEffect(() => {

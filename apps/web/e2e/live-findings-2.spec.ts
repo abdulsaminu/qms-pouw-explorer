@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { control, resetControls } from "./helpers";
 
 /** Regressions for live findings 3–5 (integration run of 23 Dec 2026). */
@@ -42,9 +42,40 @@ test("finding 4: depth is unknown, not wrong, while finalized readings are stuck
   const depth = strip.locator("span", { hasText: /^Unfinalized depth/ }).locator(".num");
   await expect(depth).toHaveText(/^\d+$/);
   await control("finstuck=1");
-  await expect(strip.getByLabel(/^Unknown\. Head and finalized readings are not both current/)).toBeVisible({ timeout: 45_000 });
+  await expect(strip.getByLabel(/^Unknown\. The last RPC reading is more than 25 s old/)).toBeVisible({ timeout: 45_000 });
   await control("finstuck=0");
   await expect(depth).toHaveText(/^\d+$/, { timeout: 30_000 });
+});
+
+test("finding 4: depth stays right when several blocks arrive between finalized polls", async ({ context }) => {
+  test.setTimeout(200_000);
+  const depthOf = (p: Page) => p.getByRole("region", { name: "Network status" }).locator("span", { hasText: /^Unfinalized depth/ }).locator(".num");
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(depthOf(page)).toHaveText(/^[23]$/);
+  const follower = await context.newPage();
+  await follower.goto("/");
+  await expect(follower.locator("html")).toHaveAttribute("data-poll-role", "follower");
+  await expect(depthOf(follower)).toHaveText(/^[23]$/);
+
+  // Hold the chain until at least two blocks are due, then release them just after a finalized poll:
+  // the 5 s head poll sees them first, about 5 s before the next finalized poll.
+  let jumped = 0;
+  for (let i = 0; i < 3 && jumped < 2; i++) {
+    const held = await control("freeze=1");
+    await page.waitForTimeout(35_000);
+    await page.waitForResponse((r) => r.url().endsWith("/rpc") && (r.request().postData() ?? "").includes('"finalized"'));
+    jumped = (await control("freeze=0")).head - held.head;
+  }
+  expect(jumped).toBeGreaterThanOrEqual(2);
+  // The stand-in's own depth is 2 or 3; mixing readings would show at least 4.
+  const seen = new Set<string>();
+  for (let i = 0; i < 24; i++) {
+    seen.add(`leader ${await depthOf(page).innerText()}`);
+    seen.add(`follower ${await depthOf(follower).innerText()}`);
+    await page.waitForTimeout(500);
+  }
+  expect([...seen].filter((x) => !/ [23]$/.test(x))).toEqual([]);
 });
 
 test("finding 5: an out-of-order block keeps its row and fills in", async ({ page }) => {

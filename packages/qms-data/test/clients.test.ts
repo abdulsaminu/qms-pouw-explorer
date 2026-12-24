@@ -74,6 +74,13 @@ describe("rpc client", () => {
     expect(Array.isArray(JSON.parse(String(f.calls[0]!.init?.body)))).toBe(true);
   });
 
+  it("finalizedAndHead reads both heights in one HTTP request", async () => {
+    const f = rpcServer(await rpcMethods());
+    const rpc = createRpcClient(QMS_TESTNET_2, { fetch: f });
+    expect(await rpc.finalizedAndHead()).toEqual({ finalized: 179984, head: 0x2bf12 });
+    expect(f.calls.length).toBe(1);
+  });
+
   it("detects a network reset (genesis hash changed) and a wrong chain", async () => {
     const m = await rpcMethods();
     const genesis = { ...(m.eth_getBlockByNumber(["0x0"]) as object), hash: "0x" + "ab".repeat(32) };

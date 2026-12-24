@@ -24,6 +24,8 @@ export interface Snapshot {
   head: number | null;
   headAt: number;
   finalized: number | null;
+  /** Head read in the same RPC request as `finalized` (for the depth). */
+  finalizedHead: number | null;
   finalizedAt: number;
   stats: RawBsStats | null;
   statsAt: number;
@@ -39,7 +41,7 @@ export type Message =
   | { type: "hello"; from: string }
   | { type: "snapshot"; to: string; snap: Snapshot }
   | { type: "head"; v: number; at: number }
-  | { type: "finalized"; v: number; at: number }
+  | { type: "finalized"; v: number; head: number | null; at: number }
   | { type: "stats"; v: RawBsStats; at: number }
   | { type: "blocks"; items: RawBsBlock[]; finalized: number | null }
   | { type: "lags"; v: FinalityLagSample[] }

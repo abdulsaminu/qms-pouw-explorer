@@ -1,27 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { DEPTH_RULE, unfinalizedDepth } from "@/lib/depth";
+import { DEPTH_MAX_AGE_MS, unfinalizedDepth } from "@/lib/depth";
 import { HOLE_DEPTH, placeholderBlock, windowHoles } from "@/lib/live/store";
 
 const NOW = 1_000_000;
 
-describe("finding 4: unfinalized depth only from current readings", () => {
-  it("both recent and close together: head − finalized", () => {
-    expect(unfinalizedDepth(102, NOW - 2_000, 100, NOW - 6_000, NOW)).toEqual({ value: 2, reason: null });
+describe("finding 4: unfinalized depth from one RPC reading", () => {
+  const r = { finalized: 100, head: 102 };
+  it("head − finalized of the same reading", () => {
+    expect(unfinalizedDepth(r, NOW - 2_000, NOW)).toEqual({ value: 2, reason: null });
   });
-  it("finalized stuck while the head keeps moving (the '6' case): unknown", () => {
-    expect(unfinalizedDepth(106, NOW - 1_000, 100, NOW - 40_000, NOW)).toEqual({ value: null, reason: "stale" });
+  it("a quiet spell between blocks is not an outage: shown until the reading itself is old", () => {
+    expect(unfinalizedDepth(r, NOW - DEPTH_MAX_AGE_MS, NOW).value).toBe(2);
+    expect(unfinalizedDepth(r, NOW - DEPTH_MAX_AGE_MS - 1, NOW)).toEqual({ value: null, reason: "stale" });
   });
-  it("head stale while finalized catches up (the '0' case): unknown", () => {
-    expect(unfinalizedDepth(100, NOW - 30_000, 100, NOW - 3_000, NOW)).toEqual({ value: null, reason: "stale" });
-  });
-  it("readings further apart than one finalized poll: unknown", () => {
-    expect(unfinalizedDepth(103, NOW - 1_000, 100, NOW - 1_000 - DEPTH_RULE.maxSkewMs - 1, NOW).reason).toBe("stale");
-  });
-  it("nothing read yet: loading, not stale", () => {
-    expect(unfinalizedDepth(undefined, 0, 100, NOW, NOW)).toEqual({ value: null, reason: "loading" });
+  it("nothing read yet, or a reading without its head: loading, not a guess", () => {
+    expect(unfinalizedDepth(undefined, 0, NOW)).toEqual({ value: null, reason: "loading" });
+    expect(unfinalizedDepth({ finalized: 100, head: null }, NOW, NOW)).toEqual({ value: null, reason: "loading" });
   });
   it("never negative", () => {
-    expect(unfinalizedDepth(99, NOW, 100, NOW, NOW).value).toBe(0);
+    expect(unfinalizedDepth({ finalized: 100, head: 99 }, NOW, NOW).value).toBe(0);
   });
 });
 

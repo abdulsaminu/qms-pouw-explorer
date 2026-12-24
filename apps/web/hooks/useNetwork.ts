@@ -6,7 +6,7 @@ import { blockscout, rpc, tracked } from "@/lib/live/clients";
 import { useLive, placeholderBlock, toListBlock, windowHoles, type ListBlock } from "@/lib/live/store";
 import { CADENCE } from "@/lib/network";
 import { useHydrated, useNow } from "@/lib/clock";
-import { unfinalizedDepth, type Depth } from "@/lib/depth";
+import { unfinalizedDepth, type Depth, type FinalizedReading } from "@/lib/depth";
 import { serverView } from "./hydration";
 
 /** Polling queries run only in the leading (or solo) tab; followers receive the data over BroadcastChannel. */
@@ -36,18 +36,25 @@ export function useHead() {
   return gated(q, hydrated);
 }
 
-export function useFinalized() {
+const finalizedOnly = (r: FinalizedReading) => r.finalized;
+const wholeReading = (r: FinalizedReading) => r;
+
+/** The 10 s finalized poll. It also reads the head, in the same HTTP request, for the depth. */
+function useFinalizedReading<T>(select: (r: FinalizedReading) => T) {
   const hydrated = useHydrated();
   const polls = usePolls();
   const q = useQuery({
     queryKey: ["rpc", "finalized"],
     enabled: polls,
-    queryFn: () => tracked("rpc", () => rpc.finalizedHeight()),
+    queryFn: (): Promise<FinalizedReading> => tracked("rpc", () => rpc.finalizedAndHead()),
+    select,
     refetchInterval: CADENCE.finalized,
     staleTime: 5_000,
   });
   return gated(q, hydrated);
 }
+
+export const useFinalized = () => useFinalizedReading(finalizedOnly);
 
 export function useStats() {
   const hydrated = useHydrated();
@@ -120,10 +127,9 @@ export function useLatestDifficulty(): bigint | null {
   return list.find((b) => b.difficulty != null)?.difficulty ?? null;
 }
 
-/** Unfinalized depth from current readings only (see lib/depth.ts). Re-evaluated every second. */
+/** Unfinalized depth from one RPC reading (see lib/depth.ts). Its age is re-checked every second. */
 export function useDepth(): Depth {
-  const h = useHead();
-  const f = useFinalized();
+  const q = useFinalizedReading(wholeReading);
   const now = useNow();
-  return unfinalizedDepth(h.data, h.dataUpdatedAt, f.data, f.dataUpdatedAt, now || Date.now());
+  return unfinalizedDepth(q.data, q.dataUpdatedAt, now || Date.now());
 }

@@ -1,26 +1,28 @@
 /**
  * Unfinalized depth = head − RPC finalized height (live finding 4).
  *
- * The two figures come from different readings: the head from the socket or
- * a 5 s poll, finalized from a 10 s poll. If either reading is stale (an
- * outage keeps the last value) the difference is wrong: 6 when the head kept
- * moving while finalized was stuck, 0 when the head went stale while finalized
- * caught up. Depth is shown only when both readings are recent and close
- * together in time; otherwise it is unknown.
+ * Both heights must come from the same RPC request. Subtracting the finalized
+ * poll from the live head (socket or its own poll) is wrong whenever a block
+ * arrives between the two readings, even with every source healthy. Judging
+ * freshness by the head is wrong too: a quiet spell between blocks is normal.
+ * So depth uses the pair read by the 10 s finalized poll, and is unknown only
+ * when that pair is old.
  */
-export const DEPTH_RULE = {
-  /** Each reading must be at most this old. Two missed finalized polls. */
-  maxAgeMs: 25_000,
-  /** And the two readings at most this far apart: one finalized poll. */
-  maxSkewMs: 12_000,
-} as const;
+export const DEPTH_MAX_AGE_MS = 25_000; // two missed finalized polls
+
+/** Finalized height, and the head read in the same RPC request (null if unknown). */
+export interface FinalizedReading {
+  finalized: number;
+  head: number | null;
+}
 
 export type Depth = { value: number; reason: null } | { value: null; reason: "loading" | "stale" };
 
-export function unfinalizedDepth(head: number | null | undefined, headAt: number, fin: number | null | undefined, finAt: number, now: number): Depth {
-  if (head == null || fin == null || !headAt || !finAt) return { value: null, reason: "loading" };
-  if (now - headAt > DEPTH_RULE.maxAgeMs || now - finAt > DEPTH_RULE.maxAgeMs || Math.abs(headAt - finAt) > DEPTH_RULE.maxSkewMs) return { value: null, reason: "stale" };
-  return { value: Math.max(0, head - fin), reason: null };
+export function unfinalizedDepth(r: FinalizedReading | null | undefined, readAt: number, now: number): Depth {
+  if (r?.head == null || !readAt) return { value: null, reason: "loading" };
+  if (now - readAt > DEPTH_MAX_AGE_MS) return { value: null, reason: "stale" };
+  return { value: Math.max(0, r.head - r.finalized), reason: null };
 }
 
-export const DEPTH_STALE_NOTE = "Head and finalized readings are not both current, so the depth is not shown.";
+export const DEPTH_NOTE = "RPC head minus RPC finalized height, read together every 10 s. The head shown here can be newer.";
+export const DEPTH_STALE_NOTE = "The last RPC reading is more than 25 s old, so the depth is not shown.";
