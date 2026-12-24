@@ -85,6 +85,17 @@ const webProject = {
   },
 };
 
+/** Live-check tooling: measurement mechanics and log parsing, in Node. */
+const toolsProject = {
+  extends: true as const,
+  test: {
+    name: "tools:node",
+    root: "tools/live-check",
+    environment: "node" as const,
+    include: ["test/**/*.test.ts"],
+  },
+};
+
 export default defineConfig({
   plugins: [rawFixtures()],
   define: { __REPO_ROOT__: JSON.stringify(root) },
@@ -92,6 +103,6 @@ export default defineConfig({
   test: {
     globals: true,
     testTimeout: 60_000,
-    projects: [...packages.flatMap((p) => [nodeProject(p), browserProject(p)]), ...serverPackages.map((p) => nodeProject(p)), webProject],
+    projects: [...packages.flatMap((p) => [nodeProject(p), browserProject(p)]), ...serverPackages.map((p) => nodeProject(p)), webProject, toolsProject],
   },
 });

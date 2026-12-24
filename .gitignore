@@ -5,7 +5,10 @@ coverage/
 __screenshots__/
 *.log
 .DS_Store
+# Environment files can hold secrets: never commit them (.env, .env.local, .env.production …).
+# Examples with placeholder values only are allowed.
 .env*
+!.env.example
 
 # web app
 .next/

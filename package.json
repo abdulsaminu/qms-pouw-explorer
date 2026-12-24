@@ -7,11 +7,12 @@
     "node": ">=22"
   },
   "scripts": {
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && pnpm typecheck:tools",
     "test": "vitest run --project '*:node'",
     "test:browser": "vitest run --project '*:browser'",
     "test:all": "vitest run",
-    "golden": "vitest run --project 'qubo-engine:*' golden"
+    "golden": "vitest run --project 'qubo-engine:*' golden",
+    "typecheck:tools": "tsc -p tools/live-check/tsconfig.json"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

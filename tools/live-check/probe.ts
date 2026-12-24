@@ -14,8 +14,16 @@
  *  4 new-block arrival and PoUW enrichment
  * Check 8 (outage, recovery, reset) runs in the browser: tools/live-check/app.mjs.
  *
- * No wallets, keys, transactions or writes. Budget: Blockscout ≤ ~30 req/min,
- * RPC ≤ ~20 req/min, well under the 300 / 60 s Blockscout window.
+ * No wallets, keys, transactions or writes.
+ *
+ * Request budget (HTTP requests, steady state, ~6 blocks/min; see expectedRates()
+ * and README). The same whether or not the socket is open, because the
+ * arrival fallback reuses the finality loop's head reading:
+ *   RPC         ≈ 6 finality+head batches + ≤ 2 tag re-reads + 6 headers  ≈ 14/min
+ *   Blockscout  ≈ 6 blocks × ≤ 5 checks (fewer once enriched) + 4 finality ≤ 34/min
+ * Worst case with one retry per call: twice those (RPC ≤ 28, Blockscout ≤ 68/min).
+ * One-off: start-up 4 RPC + 2 Blockscout; rewards sample 1 + ~15 RPC batches + 1 page.
+ * Blockscout allows 300 requests per ~60 s window per address.
  */
 import { mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,12 +39,31 @@ import {
   reconcileWithdrawals,
   type RawBsBlock,
 } from "../../packages/qms-data/src/index.ts";
+import { ArrivalTracker, classify, expectedRates, parseDrainSeconds, parseMinutes, realClock, startLoop, type Observation, type Observer } from "./lib/observe.ts";
 
 const arg = (k: string, d: string) => {
   const i = process.argv.indexOf(`--${k}`);
   return i > 0 ? process.argv[i + 1]! : d;
 };
-const MINUTES = Number(arg("minutes", "6"));
+const argOrUndefined = (k: string) => {
+  const i = process.argv.indexOf(`--${k}`);
+  return i > 0 ? (process.argv[i + 1] ?? "") : undefined;
+};
+let MINUTES: number;
+let DRAIN_MS: number;
+try {
+  MINUTES = parseMinutes(argOrUndefined("minutes"));
+  // Default 105 s: long enough for the last scheduled check (+90 s) plus a margin.
+  DRAIN_MS = parseDrainSeconds(argOrUndefined("drain-seconds")) * 1000;
+} catch (e) {
+  console.error(`probe: ${(e as Error).message}`);
+  process.exit(2);
+}
+const STARTED = Date.now();
+const MAX_CONCURRENT = 12; // observations in progress at once (≈ 90 s each at ~6 blocks/min ⇒ ~9 needed)
+const MAX_QUEUED = 24; // waiting to start; beyond this an arrival is dropped and recorded
+const FINALITY_INTERVAL_MS = 10_000;
+const BS_FINALITY_EVERY = 3; // Blockscout finality comparison every 3rd finality cycle (30 s)
 const OUT = arg("out", join("live-results", new Date().toISOString().replace(/[:.]/g, "-")));
 mkdirSync(OUT, { recursive: true });
 const REQ = join(OUT, "requests.jsonl");
@@ -111,82 +138,67 @@ summary.c2 = {
 event("c2_blockscout_rest", summary.c2 as Record<string, unknown>);
 
 // ---------------------------------------------------------------- 3 + 4. socket, arrivals, enrichment
-interface Arrival {
-  height: number;
-  pushAt: number;
-  blockTs?: number;
-  rpcHash?: string;
-  checks: { at: number; enriched: boolean }[];
-  enrichedAt?: number;
-  hashAgree?: boolean;
-}
-const arrivals = new Map<number, Arrival>();
-const socketLog: { t: string; status: string }[] = [];
+// Every new block seen during the run is observed (bounded concurrency, no permanent cap).
+// Arrivals come from the socket; while it is not open, from the head read by the finality loop.
 const ENRICH_OFFSETS = [5_000, 15_000, 30_000, 60_000, 90_000];
-const MAX_TRACKED = 12;
+const socketLog: { t: string; status: string }[] = [];
+const socketOpen = () => socketLog.at(-1)?.status === "open";
 
-function track(height: number) {
-  if (arrivals.has(height) || arrivals.size >= MAX_TRACKED) return;
-  const a: Arrival = { height, pushAt: Date.now(), checks: [] };
-  arrivals.set(height, a);
-  void (async () => {
-    const h = await safe(`rpc header ${height}`, () => rpc.header(height));
-    if (h) {
-      a.blockTs = h.timestamp;
-      a.rpcHash = h.hash;
-    }
-    for (const off of ENRICH_OFFSETS) {
-      await sleep(Math.max(0, a.pushAt + off - Date.now()));
-      const b = await safe(`bs block ${height}`, () => bs.block(height));
-      if (!b) continue;
-      const enriched = isEnriched(b);
-      a.checks.push({ at: Date.now(), enriched });
-      a.hashAgree = a.rpcHash ? b.hash.toLowerCase() === a.rpcHash : undefined;
-      if (enriched) {
-        a.enrichedAt = Date.now();
-        break;
-      }
-    }
-    event("c4_block", {
-      height,
-      pushLagS: a.blockTs ? (a.pushAt / 1000 - a.blockTs).toFixed(1) : null,
-      enrichedWithinS: a.enrichedAt && a.blockTs ? (a.enrichedAt / 1000 - a.blockTs).toFixed(1) : null,
-      lastPendingS: (() => {
-        const p = a.checks.filter((c) => !c.enriched).at(-1);
-        return p && a.blockTs ? (p.at / 1000 - a.blockTs).toFixed(1) : null;
-      })(),
-      checks: a.checks.length,
-      hashAgree: a.hashAgree,
-    });
-  })();
-}
+const observer: Observer = async ({ height, source, seenAt, signal }) => {
+  const header = await safe(`rpc header ${height}`, () => rpc.header(height));
+  const checks: { at: number; ok: boolean; enriched: boolean; hash?: string }[] = [];
+  for (const off of ENRICH_OFFSETS) {
+    await realClock.sleep(seenAt + off - Date.now(), signal);
+    if (signal.aborted) break;
+    const b = await safe(`bs block ${height}`, () => bs.block(height));
+    checks.push({ at: Date.now(), ok: !!b, enriched: !!b && isEnriched(b), ...(b ? { hash: b.hash.toLowerCase() } : {}) });
+    if (b && isEnriched(b)) break;
+  }
+  const interrupted = signal.aborted && !checks.some((c) => c.enriched);
+  const { outcome, reason } = classify(checks, ENRICH_OFFSETS.length, interrupted);
+  const ts = header?.timestamp ?? null;
+  const enrichedAt = checks.find((c) => c.enriched)?.at ?? null;
+  const lastPending = checks.filter((c) => c.ok && !c.enriched).at(-1)?.at ?? null;
+  const obs: Observation = {
+    height,
+    source,
+    seenAt,
+    outcome,
+    checksDone: checks.filter((c) => c.ok).length,
+    checksPlanned: ENRICH_OFFSETS.length,
+    ...(reason ? { reason } : {}),
+    data: {
+      blockTs: ts,
+      // Seconds after the block timestamp; null when not measured.
+      seenLagS: ts != null ? +(seenAt / 1000 - ts).toFixed(1) : null,
+      enrichedWithinS: enrichedAt != null && ts != null ? +(enrichedAt / 1000 - ts).toFixed(1) : null,
+      lastPendingS: lastPending != null && ts != null ? +(lastPending / 1000 - ts).toFixed(1) : null,
+      hashAgree: header && checks.some((c) => c.hash) ? checks.filter((c) => c.hash).every((c) => c.hash === header.hash) : null,
+    },
+  };
+  event("c4_block", { ...obs, data: undefined, ...obs.data });
+  return obs;
+};
+const tracker = new ArrivalTracker(observer, { maxConcurrent: MAX_CONCURRENT, maxQueued: MAX_QUEUED });
+const offer = (height: number, source: "push" | "poll") => {
+  const r = tracker.offer(height, source);
+  if (r === "dropped") event("c4_dropped", { height, source, reason: "queue full", inFlight: tracker.inFlightCount, queued: tracker.queuedCount });
+};
 
 const sock = !cfg.blockscoutSocketUrl
   ? (event("c3_socket_status", { status: "disabled (no socket URL)" }), { close() {} })
   : connectBlockSocket(cfg, {
-  onNewBlock: (b) => {
-    event("c3_push", { height: b.height, hash: b.hash });
-    track(b.height);
-  },
-  onStatus: (s) => {
-    socketLog.push({ t: iso(), status: s });
-    event("c3_socket_status", { status: s });
-  },
-});
+      onNewBlock: (b) => {
+        event("c3_push", { height: b.height, hash: b.hash });
+        offer(b.height, "push");
+      },
+      onStatus: (s) => {
+        socketLog.push({ t: iso(), status: s });
+        event("c3_socket_status", { status: s });
+      },
+    });
 
-// Fallback: if the socket never opens, track arrivals by polling the head (5 s).
-let lastHead = head0 ?? 0;
-const headPoll = setInterval(async () => {
-  // Fall back whenever the socket is not open now (it may open and later close).
-  if (socketLog.at(-1)?.status === "open") return;
-  const h = await safe("eth_blockNumber poll", () => rpc.blockNumber());
-  if (h && h > lastHead) {
-    for (let x = lastHead + 1; x <= h; x++) track(x);
-    lastHead = h;
-  }
-}, 5_000);
-
-// ---------------------------------------------------------------- 5. finality
+// ---------------------------------------------------------------- 5. finality (and the arrival fallback)
 const finality: {
   t: string;
   head: number | null;
@@ -198,25 +210,39 @@ const finality: {
   bsAheadConfirmed?: boolean | null;
 }[] = [];
 let finTick = 0;
-const finPoll = setInterval(async () => {
-  finTick++;
-  const [h, f] = await Promise.all([safe("head", () => rpc.blockNumber()), safe("finalized", () => rpc.finalizedHeight())]);
-  const row: (typeof finality)[number] = { t: iso(), head: h, rpcFinalized: f };
-  if (f != null && finTick % 3 === 0) {
-    // Every 30 s: what does Blockscout say at the RPC finalized height and just above it?
-    const [at, above] = await Promise.all([safe("bs fin", () => bs.block(f)), safe("bs fin+1", () => bs.block(f + 1))]);
-    row.bsFinalityAtRpcFinalized = at?.finality ?? null;
-    row.bsFinalityAbove = above?.finality ?? null;
-    // The reads are seconds apart; finality may have advanced in between. Re-read the RPC tag
-    // after Blockscout, as the app does, before calling Blockscout "ahead".
-    if (row.bsFinalityAbove === "finalized") {
-      row.rpcFinalizedAfter = await safe("finalized after", () => rpc.finalizedHeight());
-      row.bsAheadConfirmed = row.rpcFinalizedAfter == null ? null : row.rpcFinalizedAfter < f + 1;
+let lastHead = head0 ?? 0;
+// Self-scheduling: a slow cycle delays the next instead of overlapping it.
+// Head and finalized are read in one batched HTTP request.
+const finLoop = startLoop(
+  async () => {
+    finTick++;
+    const pair = await safe("finalized+head", () => rpc.finalizedAndHead());
+    const h = pair?.head ?? null;
+    const f = pair?.finalized ?? null;
+    const row: (typeof finality)[number] = { t: iso(), head: h, rpcFinalized: f };
+    // Arrival fallback: while the socket is not open, new heights come from this reading.
+    if (h != null && h > lastHead) {
+      if (!socketOpen() && lastHead > 0) for (let x = lastHead + 1; x <= h; x++) offer(x, "poll");
+      lastHead = h;
     }
-  }
-  finality.push(row);
-  event("c5_finality", row as unknown as Record<string, unknown>);
-}, 10_000);
+    if (f != null && finTick % BS_FINALITY_EVERY === 0) {
+      // Every 30 s: what does Blockscout say at the RPC finalized height and just above it?
+      const [at, above] = await Promise.all([safe("bs fin", () => bs.block(f)), safe("bs fin+1", () => bs.block(f + 1))]);
+      row.bsFinalityAtRpcFinalized = at?.finality ?? null;
+      row.bsFinalityAbove = above?.finality ?? null;
+      // The reads are seconds apart; finality may have advanced in between. Re-read the RPC tag
+      // after Blockscout, as the app does, before calling Blockscout "ahead".
+      if (row.bsFinalityAbove === "finalized") {
+        row.rpcFinalizedAfter = await safe("finalized after", () => rpc.finalizedHeight());
+        row.bsAheadConfirmed = row.rpcFinalizedAfter == null ? null : row.rpcFinalizedAfter < f + 1;
+      }
+    }
+    finality.push(row);
+    event("c5_finality", row as unknown as Record<string, unknown>);
+  },
+  FINALITY_INTERVAL_MS,
+  { onError: (e) => event("error", { label: "finality loop", error: String(e) }) },
+);
 
 // ---------------------------------------------------------------- 7. rewards and N+1 withdrawals
 async function rewards() {
@@ -255,16 +281,33 @@ const rewardsRows = await rewards();
 summary.c7 = rewardsRows;
 event("c7_rewards", { blocks: rewardsRows?.length ?? 0, matches: rewardsRows?.filter((r) => r.reconciliation === "match").length ?? 0 });
 
-await sleep(MINUTES * 60_000);
-clearInterval(headPoll);
-clearInterval(finPoll);
-sock.close();
-await sleep(1000);
+// Observation window, measured from the start of the run.
+await realClock.sleep(STARTED + MINUTES * 60_000 - Date.now());
+event("window_end", { minutes: MINUTES, inFlight: tracker.inFlightCount, queued: tracker.queuedCount });
 
-summary.c3 = { socket: socketLog, pushes: arrivals.size };
-summary.c4 = [...arrivals.values()];
+// Stop accepting arrivals and stop polling; let outstanding observations finish
+// their scheduled checks (up to DRAIN_MS), then record any still running as incomplete.
+await finLoop.stop();
+sock.close();
+const drain = await tracker.drain(DRAIN_MS);
+event("drain", { ...drain, graceMs: DRAIN_MS });
+
+const outcomes = tracker.outcomes();
+summary.c3 = { socket: socketLog, pushes: tracker.results.filter((r) => r.source === "push").length + tracker.stats.droppedQueueFull.length };
+summary.c4 = {
+  outcomes,
+  stats: tracker.stats,
+  drain,
+  enrichOffsetsMs: ENRICH_OFFSETS,
+  observations: [...tracker.results].sort((a, b) => a.height - b.height),
+};
 summary.c5 = finality;
+summary.budget = {
+  note: "Expected steady-state HTTP requests per minute, from expectedRates(); compare with the measured rates in summary.md.",
+  ...expectedRates({ blocksPerMin: 6, enrichChecksPerBlock: ENRICH_OFFSETS.length, finalityIntervalS: FINALITY_INTERVAL_MS / 1000, bsFinalityEvery: BS_FINALITY_EVERY, retries: 1 }),
+};
 summary.endedAt = iso();
 writeFileSync(join(OUT, "summary.json"), JSON.stringify(summary, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2));
+event("probe_end", { outcomes, dropped: tracker.stats.droppedQueueFull.length + tracker.stats.droppedAtClose.length });
 console.log(`\nwrote ${OUT}`);
 process.exit(0);
