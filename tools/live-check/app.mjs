@@ -106,7 +106,8 @@ if (H) {
   await a.goto(`${BASE}/block/${H}`);
   await a.getByText("Cross-checks").first().waitFor({ timeout: 15_000 }).catch(() => {});
   await sleep(3_000);
-  const checks = await a.locator("li", { hasText: /RPC vs/ }).allInnerTexts().catch(() => []);
+  // Match the badge every check row carries, not its label, so new or renamed checks are recorded too.
+  const checks = await a.locator("li", { hasText: /Hard check|Diagnostic/ }).allInnerTexts().catch(() => []);
   event("block_page_checks", { height: H, checks });
 }
 await a.goto(`${BASE}/`);
