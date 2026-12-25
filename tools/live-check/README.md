@@ -7,18 +7,19 @@ pnpm install
 RUN=live-results/$(date -u +%Y%m%dT%H%M%SZ)
 
 # 1. Probe: checks 1–7 (RPC identity, Blockscout REST, socket, enrichment,
-#    finality, request rates, rewards/withdrawals). Window 6 min by default,
-#    then up to 105 s more while outstanding observations finish.
+#    finality, request rates, rewards/withdrawals). Start-up reads and the
+#    rewards sample first; then the observation window (6 min by default);
+#    then up to 105 s (+5 s hard limit) while outstanding observations finish.
 NODE_USE_ENV_PROXY=1 pnpm exec tsx tools/live-check/probe.ts --minutes 6 --out $RUN
 
-# 2. Browser run: live app, asserted multi-tab coordination, screenshots,
-#    check 8 (SIMULATED faults: client-side fault injection in the test browser).
+# 2. Browser run: live app, asserted multi-tab coordination (HTTP and WebSocket
+#    per tab), screenshots, asserted check 8 (SIMULATED faults: client-side
+#    fault injection in the test browser). Exit 1 if any assertion fails.
 pnpm --filter @qms-pouw/web exec next build --no-lint          # live build: no NEXT_PUBLIC_QMS_NETWORK
 (cd apps/web && NODE_USE_ENV_PROXY=1 npx next start -p 3100 -H 127.0.0.1 &)
 node tools/live-check/app.mjs --out $RUN
 
-# 3. Summary (exit 2 if any log is malformed or truncated, a run was
-#    interrupted, or a multi-tab assertion failed)
+# 3. Summary: exit 0 complete, 2 incomplete or failed, 3 unconfirmed (older log)
 node tools/live-check/analyse.mjs $RUN
 ```
 
@@ -32,6 +33,7 @@ label results LIVE vs SYNTHETIC.
 | probe.ts | `--minutes n` | Observation window, 0.5 to 60 (default 6). Anything else is rejected with an error. |
 | probe.ts | `--drain-seconds n` | After the window, how long to wait for observations in progress, 0 to 300 (default 105: the last check is at +90 s). |
 | probe.ts, app.mjs | `--standin` | Run against the local synthetic stand-in (`tools/qms-standin`) to test the scripts. Results are SYNTHETIC. |
+| app.mjs | `--negative-control` | Stand-in only. Breaks two expectations on purpose (the follower opens its own WebSocket; the RPC fault is not injected) to show the assertions catch them. Expected to FAIL. |
 | all | `--out dir` | Run directory. |
 
 ## What the probe measures, and how
@@ -41,7 +43,11 @@ label results LIVE vs SYNTHETIC.
   - `enriched`: a check saw PoUW data;
   - `not_enriched`: every scheduled check answered and none saw it;
   - `incomplete`: a check failed, or the run ended before the schedule finished. Never reported as "not enriched".
-- **Shutdown.** At the end of the window the probe stops accepting arrivals, stops polling, records queued-but-unstarted blocks as dropped, waits up to `--drain-seconds` for observations in progress, and then marks any still running as incomplete. `probe_end` is written only after this, so an interrupted run is recognisable.
+- **Window.** Start-up reads (checks 1 and 2) and the rewards sample (check 7) run first and are not part of the window. The window starts after them (`window_start`) and lasts exactly `--minutes`; `summary.json` records its requested and measured length (`window`).
+- **Shutdown, hard-bounded.** At the end of the window the probe stops accepting arrivals, stops polling (waiting at most 20 s for a cycle in progress), records queued-but-unstarted blocks as dropped, and waits up to `--drain-seconds` for observations in progress. Then it signals the rest to stop: Blockscout reads are cancelled (their fetch is aborted), and an RPC read is abandoned. Observations that still have not stopped 5 s later are recorded as incomplete ("abandoned") and anything they report later is discarded. So the drain never takes longer than `--drain-seconds` + 5 s. `probe_end` is written only after this, so an interrupted run is recognisable.
+- **Counts by source.** `summary.json` keeps WebSocket frames, push arrivals and polling arrivals apart (`c3.frames`, `c3.push`, `c3.poll`: offered, observed to a result, abandoned, dropped, repeats).
+- **Rewards sample.** Blockscout pages blocks by keyset: `/blocks?type=block&block_number=N` returns heights below N, newest first. The probe asks for N = finalized + 1, checks the page that came back (`c7Sample`: request URL, top and bottom height, order, anything above finalized) and samples only heights at or below finalized.
+- **Log format.** `summary.json` and the first event (`run_start`) carry `format: "qms-live-check/probe@3"`.
 - **Polling.** The finality loop schedules itself: each cycle starts 10 s after the previous one *finished*, so slow responses never overlap.
 
 ## Request budget
@@ -58,10 +64,13 @@ These figures hold whether or not the socket is open: the arrival fallback reuse
 
 ## Analyser
 
-`analyse.mjs` reads every log strictly. Malformed lines, non-object records, blank lines and a cut-off last line (an interrupted write) are listed with file and line number; none are dropped silently. The report starts with a status line, and the command exits 2, when:
+`analyse.mjs` reads every log strictly. Malformed lines, non-object records, blank lines and a cut-off last line (an interrupted write) are listed with file and line number; none are dropped silently. It reports separately whether each run **ended normally** and whether **measurement coverage** is complete, and returns one status (`analyse()`'s `status`, and the exit code):
 
-- any log line is malformed or truncated;
-- the probe did not reach `probe_end`, or the browser run did not write `browser-done.json`;
-- a multi-tab assertion failed.
+| Status | Exit | When |
+|---|---|---|
+| complete | 0 | Every run reached its end markers and coverage is complete |
+| failed | 2 | A multi-tab or check 8 assertion failed |
+| incomplete | 2 | A log line is malformed or truncated; a run was interrupted, or its end cannot be verified (missing `events.jsonl`, `summary.json` or end markers, or an unrecognised format); blocks were dropped (queue full or at the deadline), abandoned or observed incompletely; the window was shorter than requested; the rewards page was not the intended range; or a current-format browser run lacks an assertion group |
+| unconfirmed | 3 | An older probe log (probe@1, up to e92e5c1), recognised by its exact shape: parsed, but it has no end markers, so it is never reported as complete |
 
-Sections from an interrupted run are labelled *partial*.
+Logs are told apart by `format`. Without it, a log is treated as probe@2 (2d45b42) if `summary.json` has `c4.outcomes`, in which case its end markers are required, or as probe@1 only if every sign of the older shape is present. Anything else is incomplete. Arrivals after the window closed are reported but are outside the window, so they are not a coverage gap. Sections from an interrupted run are labelled *partial*.

@@ -62,8 +62,12 @@ export const realClock: Clock = {
 };
 
 export interface LoopHandle {
-  /** Stops scheduling and waits for a cycle in progress to finish. */
-  stop(): Promise<void>;
+  /**
+   * Stops scheduling and signals the cycle in progress to stop (the signal
+   * passed to `fn`). Waits for that cycle at most `maxWaitMs` (default: no
+   * limit); `timedOut` says the cycle was abandoned still running.
+   */
+  stop(maxWaitMs?: number): Promise<{ timedOut: boolean }>;
   readonly cycles: number;
   /** Start times and end times of each completed cycle (ms). */
   readonly history: readonly { start: number; end: number }[];
@@ -74,7 +78,7 @@ export interface LoopHandle {
  * cycle delays the next one instead of overlapping it. Errors thrown by `fn`
  * are passed to `onError` and do not stop the loop.
  */
-export function startLoop(fn: () => Promise<void>, intervalMs: number, opts: { clock?: Clock; onError?: (e: unknown) => void; runImmediately?: boolean } = {}): LoopHandle {
+export function startLoop(fn: (signal: AbortSignal) => Promise<void>, intervalMs: number, opts: { clock?: Clock; onError?: (e: unknown) => void; runImmediately?: boolean } = {}): LoopHandle {
   const clock = opts.clock ?? realClock;
   const ac = new AbortController();
   const history: { start: number; end: number }[] = [];
@@ -86,7 +90,7 @@ export function startLoop(fn: () => Promise<void>, intervalMs: number, opts: { c
       const start = clock.now();
       current = (async () => {
         try {
-          await fn();
+          await fn(ac.signal);
         } catch (e) {
           opts.onError?.(e);
         }
@@ -101,10 +105,16 @@ export function startLoop(fn: () => Promise<void>, intervalMs: number, opts: { c
   };
   const loop = run();
   return {
-    async stop() {
+    async stop(maxWaitMs?: number) {
       ac.abort();
-      if (current) await current;
-      await loop;
+      if (maxWaitMs == null) {
+        await loop;
+        return { timedOut: false };
+      }
+      const limit = new AbortController();
+      const timedOut = await Promise.race([loop.then(() => false), clock.sleep(maxWaitMs, limit.signal).then(() => true)]);
+      limit.abort();
+      return { timedOut };
     },
     get cycles() {
       return cycles;
@@ -144,15 +154,28 @@ export interface ObserveContext {
 
 export type Observer = (ctx: ObserveContext) => Promise<Observation>;
 
+export type Source = "push" | "poll";
+type Counts = Record<Source, number>;
+
 export interface TrackerStats {
+  /** Unique heights accepted for observation, and by source. */
   offered: number;
+  offeredBySource: Counts;
   duplicates: number;
   started: number;
   completed: number;
-  /** Arrivals refused because the queue was full (recorded with height and time). */
-  droppedQueueFull: { height: number; at: number }[];
+  /** Repeat offers of a height already seen, by the source of the repeat. */
+  duplicatesBySource: Counts;
+  /** Arrivals refused because the queue was full (recorded with height, time and source). */
+  droppedQueueFull: { height: number; at: number; source: Source }[];
   /** Arrivals still queued, never started, when the run ended. */
-  droppedAtClose: { height: number; at: number }[];
+  droppedAtClose: { height: number; at: number; source: Source }[];
+  /**
+   * Observations that had not stopped when the drain's hard deadline passed
+   * (they ignored the stop signal, or a request hung). Recorded as incomplete;
+   * anything they report later is discarded.
+   */
+  abandoned: number;
   /** Arrivals after close (the observation deadline). Counted, not observed. */
   afterClose: number;
   maxInFlightSeen: number;
@@ -160,10 +183,24 @@ export interface TrackerStats {
 
 export class ArrivalTracker {
   readonly results: Observation[] = [];
-  readonly stats: TrackerStats = { offered: 0, duplicates: 0, started: 0, completed: 0, droppedQueueFull: [], droppedAtClose: [], afterClose: 0, maxInFlightSeen: 0 };
+  readonly stats: TrackerStats = {
+    offered: 0,
+    offeredBySource: { push: 0, poll: 0 },
+    duplicates: 0,
+    duplicatesBySource: { push: 0, poll: 0 },
+    started: 0,
+    completed: 0,
+    droppedQueueFull: [],
+    droppedAtClose: [],
+    abandoned: 0,
+    afterClose: 0,
+    maxInFlightSeen: 0,
+  };
   private seen = new Set<number>();
   private queue: { height: number; source: "push" | "poll"; seenAt: number }[] = [];
-  private inFlight = new Set<Promise<void>>();
+  private inFlight = new Map<Promise<void>, { height: number; source: Source; seenAt: number }>();
+  /** Set at the drain's hard deadline: later results are discarded. */
+  private sealed = false;
   private closed = false;
   private abort = new AbortController();
 
@@ -196,10 +233,12 @@ export class ArrivalTracker {
     }
     if (this.seen.has(height)) {
       this.stats.duplicates++;
+      this.stats.duplicatesBySource[source]++;
       return "duplicate";
     }
     this.seen.add(height);
     this.stats.offered++;
+    this.stats.offeredBySource[source]++;
     const item = { height, source, seenAt: this.clock.now() };
     if (this.inFlight.size < this.opts.maxConcurrent) {
       this.start(item);
@@ -209,7 +248,7 @@ export class ArrivalTracker {
       this.queue.push(item);
       return "queued";
     }
-    this.stats.droppedQueueFull.push({ height, at: item.seenAt });
+    this.stats.droppedQueueFull.push({ height, at: item.seenAt, source });
     return "dropped";
   }
 
@@ -222,6 +261,7 @@ export class ArrivalTracker {
       } catch (e) {
         obs = { ...item, outcome: "incomplete", checksDone: 0, checksPlanned: 0, reason: `observer failed: ${e instanceof Error ? e.message : String(e)}` };
       }
+      if (this.sealed) return; // already recorded as abandoned
       this.results.push(obs);
       this.stats.completed++;
     })().finally(() => {
@@ -230,30 +270,54 @@ export class ArrivalTracker {
       if (next && !this.closed) this.start(next);
       else if (next) this.queue.unshift(next);
     });
-    this.inFlight.add(p);
+    this.inFlight.set(p, item);
     this.stats.maxInFlightSeen = Math.max(this.stats.maxInFlightSeen, this.inFlight.size);
   }
 
   /**
-   * End of the observation window: stop accepting arrivals and record queued
-   * ones as not started; wait up to `graceMs` for observations in progress to
-   * finish their scheduled checks; then signal the rest to stop, so they
-   * report themselves as incomplete.
+   * End of the observation window. Bounded: returns within
+   * `graceMs + abortGraceMs` whatever the observers do.
+   *  1. Stop accepting arrivals; record queued ones as dropped at close.
+   *  2. Wait up to `graceMs` for observations in progress to finish their
+   *     scheduled checks.
+   *  3. Then signal the rest to stop, so they report themselves incomplete,
+   *     and wait up to `abortGraceMs` more for them to do so.
+   *  4. Any still running are recorded as incomplete ("abandoned") and
+   *     their later results are discarded.
    */
-  async drain(graceMs: number): Promise<{ timedOut: boolean; waitedMs: number }> {
+  async drain(graceMs: number, opts: { abortGraceMs?: number } = {}): Promise<{ timedOut: boolean; waitedMs: number; abandoned: number }> {
+    const abortGraceMs = opts.abortGraceMs ?? 5_000;
     this.closed = true;
-    for (const q of this.queue.splice(0)) this.stats.droppedAtClose.push({ height: q.height, at: q.seenAt });
+    for (const q of this.queue.splice(0)) this.stats.droppedAtClose.push({ height: q.height, at: q.seenAt, source: q.source });
     const t0 = this.clock.now();
-    const all = () => Promise.all([...this.inFlight]);
-    if (this.inFlight.size === 0) return { timedOut: false, waitedMs: 0 };
-    const graceAc = new AbortController();
-    const timedOut = await Promise.race([all().then(() => false), this.clock.sleep(graceMs, graceAc.signal).then(() => true)]);
-    graceAc.abort();
+    if (this.inFlight.size === 0) return { timedOut: false, waitedMs: 0, abandoned: 0 };
+    const all = () => Promise.all([...this.inFlight.keys()]).then(() => false);
+    const within = async (ms: number) => {
+      const ac = new AbortController();
+      const late = await Promise.race([all(), this.clock.sleep(ms, ac.signal).then(() => true)]);
+      ac.abort();
+      return late;
+    };
+    const timedOut = await within(graceMs);
+    let abandoned = 0;
     if (timedOut) {
       this.abort.abort();
-      await all();
+      if (await within(abortGraceMs)) {
+        this.sealed = true;
+        for (const item of this.inFlight.values()) {
+          abandoned++;
+          this.results.push({
+            ...item,
+            outcome: "incomplete",
+            checksDone: 0,
+            checksPlanned: 0,
+            reason: `did not stop within ${Math.round(abortGraceMs / 1000)} s of the drain limit; abandoned (its checks are not counted)`,
+          });
+        }
+        this.stats.abandoned = abandoned;
+      }
     }
-    return { timedOut, waitedMs: this.clock.now() - t0 };
+    return { timedOut, waitedMs: this.clock.now() - t0, abandoned };
   }
 
   /** Counts by outcome, for the summary. */
@@ -303,4 +367,33 @@ export function expectedRates(p: { blocksPerMin: number; enrichChecksPerBlock: n
   const rpcTotal = sum(rpc);
   const bsTotal = sum(blockscout);
   return { rpc, blockscout, rpcPerMin: rpcTotal, blockscoutPerMin: bsTotal, rpcWorstWithRetries: rpcTotal * (1 + p.retries), blockscoutWorstWithRetries: bsTotal * (1 + p.retries) };
+}
+
+
+// ---------------------------------------------------------------- rewards sample
+
+/**
+ * Checks the page used for the rewards sample. The probe asks Blockscout for
+ * `/blocks?type=block&block_number=<finalized + 1>`, expecting the keyset
+ * page that starts just below that number (heights finalized, finalized − 1, …).
+ * This does not assume the semantics: it reports what came back, and the
+ * probe samples only heights at or below the finalized height.
+ */
+export function checkRewardsPage(p: { finalized: number; requestedBlockNumber: number; pageHeights: readonly number[] }) {
+  const h = p.pageHeights;
+  const top = h.length ? Math.max(...h) : null;
+  const bottom = h.length ? Math.min(...h) : null;
+  const descending = h.every((x, i) => i === 0 || x < h[i - 1]!);
+  const contiguous = descending && h.every((x, i) => i === 0 || x === h[i - 1]! - 1);
+  const aboveFinalized = h.filter((x) => x > p.finalized);
+  // Failures: the page is not the intended range.
+  const problems: string[] = [];
+  if (!h.length) problems.push("page is empty");
+  if (aboveFinalized.length) problems.push(`${aboveFinalized.length} height(s) above finalized ${p.finalized} (e.g. ${aboveFinalized[0]})`);
+  if (!descending) problems.push("heights are not strictly descending");
+  // Notes: expected occasionally (Blockscout still indexing the newest finalized block, or an indexing hole).
+  const notes: string[] = [];
+  if (top != null && top !== p.finalized && !aboveFinalized.length) notes.push(`page starts at ${top}, ${p.finalized - top} below finalized ${p.finalized}`);
+  if (descending && !contiguous) notes.push("heights have gaps");
+  return { requestedBlockNumber: p.requestedBlockNumber, finalized: p.finalized, top, bottom, count: h.length, descending, contiguous, aboveFinalized: aboveFinalized.length, ok: problems.length === 0, problems, notes };
 }

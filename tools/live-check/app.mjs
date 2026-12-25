@@ -10,8 +10,20 @@
  * screenshots.
  *
  * Multi-tab coordination is asserted (multitab_assert events): one leader,
- * a silent follower, a polling leader, handover on hide and on close. The
- * run exits with code 1 if any assertion fails.
+ * a follower with no HTTP requests and no WebSocket connection to QMS, a
+ * polling leader, handover on hide and on close. HTTP requests and WebSocket
+ * connections are tracked per tab and reported separately.
+ *
+ * Check 8 is asserted too (check8_assert events): each simulated fault must
+ * produce the expected status, and recovery must clear it.
+ *
+ * The run exits with code 1 if any assertion fails.
+ *
+ *   --standin           run against the local synthetic stand-in (SYNTHETIC)
+ *   --negative-control  stand-in only: deliberately break two expectations (the
+ *                       follower opens its own WebSocket; the RPC fault is not
+ *                       injected) to show that the assertions catch it. The run
+ *                       is expected to FAIL.
  *
  * Check 8 is SIMULATED, by client-side fault injection on live traffic. These
  * are not upstream outages and not a real QMS network reset:
@@ -48,15 +60,27 @@ const HOSTS = STANDIN
   ? { qms: /127\.0\.0\.1:8599/, blockscoutRest: /127\.0\.0\.1:8599\/api\/v2\//, blockscoutSocket: /127\.0\.0\.1:8599\/socket/, rpc: /127\.0\.0\.1:8599\/rpc/ }
   : { qms: /(rpc\.testnet\.qms\.finance|testnet\.qmsscan\.io)/, blockscoutRest: /testnet\.qmsscan\.io\/api\/v2\//, blockscoutSocket: /testnet\.qmsscan\.io/, rpc: /rpc\.testnet\.qms\.finance/ };
 const QMS = HOSTS.qms;
+const FORMAT = "qms-live-check/browser@2";
+const NEGATIVE = process.argv.includes("--negative-control");
+if (NEGATIVE && !STANDIN) {
+  console.error("app: --negative-control opens an extra WebSocket and is allowed only with --standin");
+  process.exit(2);
+}
 let wsOpened = 0;
+/** Each tab's WebSocket connections to QMS hosts: open and close times (ms). */
+const wsLog = {};
+const wsOpenedSince = (tab, t0, t1 = Date.now()) => (wsLog[tab] ?? []).filter((w) => w.opened >= t0 && w.opened <= t1).length;
+const wsOpenAt = (tab, t = Date.now()) => (wsLog[tab] ?? []).filter((w) => w.opened <= t && (w.closed == null || w.closed > t)).length;
 /** Times (ms) of each tab's requests to QMS hosts, for the multi-tab assertions. */
 const qmsLog = {};
 const qmsSince = (tab, t0, t1 = Date.now()) => (qmsLog[tab] ?? []).filter((t) => t >= t0 && t <= t1).length;
 const assertions = [];
-function check(name, pass, detail) {
-  assertions.push({ name, pass, detail });
-  event("multitab_assert", { name, pass, detail });
+function assertThat(group, name, pass, detail) {
+  assertions.push({ group, name, pass, detail });
+  event(group === "check8" ? "check8_assert" : "multitab_assert", { name, pass, detail });
 }
+const check = (name, pass, detail) => assertThat("multitab", name, pass, detail);
+const check8 = (name, pass, detail) => assertThat("check8", name, pass, detail);
 /** Overrides the page's visibility, as a hidden tab would report it. */
 const setHidden = (page, hidden) =>
   page.evaluate((h) => {
@@ -97,14 +121,25 @@ function instrument(page, tab) {
   page.on("requestfailed", (r) => appendFileSync(LOG, JSON.stringify({ ...r.__rec, failed: r.failure()?.errorText ?? "failed", ms: Date.now() - r.__t }) + "\n"));
   page.on("websocket", (ws) => {
     wsOpened++;
-    event("websocket_open", { tab, url: ws.url() });
+    let qms = false;
+    try {
+      const u = new URL(ws.url());
+      qms = QMS.test(u.host) || HOSTS.blockscoutSocket.test(ws.url());
+    } catch {}
+    const rec = { opened: Date.now(), closed: null, url: ws.url() };
+    if (qms) (wsLog[tab] ??= []).push(rec);
+    event("websocket_open", { tab, url: ws.url(), qms });
+    ws.on("socketerror", (e) => event("websocket_error", { tab, error: String(e).slice(0, 120) }));
     let frames = 0;
     ws.on("framereceived", (f) => {
       frames++;
       const s = String(f.payload);
       if (s.includes("new_block")) event("websocket_new_block", { tab, payload: s.slice(0, 160) });
     });
-    ws.on("close", () => event("websocket_close", { tab, frames }));
+    ws.on("close", () => {
+      rec.closed = Date.now();
+      event("websocket_close", { tab, frames });
+    });
   });
   page.on("pageerror", (e) => event("pageerror", { tab, message: e.message }));
   page.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && event("console_error", { tab, text: m.text().slice(0, 300) }));
@@ -120,7 +155,11 @@ const text = (p, sel) => p.locator(sel).first().innerText().catch(() => null);
 const a = await ctx.newPage();
 instrument(a, "A");
 await a.goto(`${BASE}/`);
-event("run", { data: STANDIN ? "SYNTHETIC (local stand-in): tests this script, not QMS" : "LIVE (QMS Testnet 2)" });
+event("run", {
+  format: FORMAT,
+  data: STANDIN ? "SYNTHETIC (local stand-in): tests this script, not QMS" : "LIVE (QMS Testnet 2)",
+  ...(NEGATIVE ? { negativeControl: "two expectations are broken on purpose; this run is expected to FAIL" } : {}),
+});
 event("overview_loaded");
 await a.getByText(/Last 500 blocks/).first().waitFor({ timeout: 120_000 }).catch(() => event("window_not_full_in_120s"));
 event("window", { caption: await text(a, "text=/Last \\d+ blocks/"), role: await role(a), websocketsOpened: wsOpened });
@@ -163,11 +202,24 @@ await sleep(3_000);
   check("exactly one leader among the two visible tabs", roles.filter((r) => r === "leader").length === 1, `A ${roles[0]}, B ${roles[1]}`);
 
   const w0 = Date.now();
+  if (NEGATIVE) {
+    // Negative control: the follower opens its own upstream socket, as a broken build would.
+    const url = (process.env.NEXT_PUBLIC_QMS_STANDIN_URL ?? "http://127.0.0.1:8599").replace(/^http/, "ws") + "/socket/v2/websocket?vsn=2.0.0";
+    await b.evaluate((u) => {
+      window.__rogue = new WebSocket(u);
+    }, url);
+    event("negative_control", { what: "follower tab B opened its own WebSocket", url });
+  }
+  const bOpenAtStart = wsOpenAt("B", w0);
   await sleep(30_000);
   const bReq = qmsSince("B", w0);
   const aReq = qmsSince("A", w0);
-  check("follower sends no requests to QMS hosts (30 s)", bReq === 0, `B made ${bReq}`);
+  const bWs = wsOpenedSince("B", w0);
+  check("follower sends no HTTP requests to QMS hosts (30 s)", bReq === 0, `B made ${bReq}`);
+  check("follower opens no WebSocket to QMS hosts and holds none (30 s)", bWs === 0 && bOpenAtStart === 0 && wsOpenAt("B") === 0, `B opened ${bWs}, held ${bOpenAtStart} at the start and ${wsOpenAt("B")} at the end`);
   check("leader keeps polling QMS (30 s)", aReq > 0, `A made ${aReq}`);
+  if (!STANDIN) check("leader holds the QMS WebSocket", wsOpenAt("A") === 1, `A holds ${wsOpenAt("A")}`);
+  else event("multitab_note", { note: "the stand-in has no WebSocket: the leader's socket is not checked here, only that no tab opens one" });
 
   // Leader hidden → the visible follower takes over; the hidden tab goes quiet.
   await setHidden(a, true);
@@ -179,7 +231,8 @@ await sleep(3_000);
   await sleep(20_000);
   const aHidden = qmsSince("A", h0);
   const bNew = qmsSince("B", h0);
-  check("hidden tab sends no requests to QMS hosts (20 s)", aHidden === 0, `A made ${aHidden}`);
+  check("hidden tab sends no HTTP requests to QMS hosts (20 s)", aHidden === 0, `A made ${aHidden}`);
+  check("hidden tab opens no WebSocket to QMS hosts and holds none (20 s)", wsOpenedSince("A", h0) === 0 && wsOpenAt("A") === 0, `A opened ${wsOpenedSince("A", h0)}, holds ${wsOpenAt("A")}`);
   check("new leader polls QMS (20 s)", bNew > 0, `B made ${bNew}`);
 
   // Visible again: A follows; still exactly one leader.
@@ -236,6 +289,7 @@ await a.reload();
 event("fault_on", { target: "Blockscout REST and WebSocket", simulated: true, method: "client-side fault injection in the test browser" });
 const bsDown = await waitHealth("Blockscout", "unavailable", 45_000);
 event("blockscout_marked_unavailable_after_s", { s: bsDown });
+check8("Blockscout shown unavailable after fault injection (45 s)", bsDown != null, bsDown != null ? `after ${bsDown} s` : "not shown within 45 s");
 await sleep(15_000);
 await shot(a, "live-outage-blockscout");
 await a.goto(`${BASE}/block/${H ?? 1}`);
@@ -248,20 +302,24 @@ wsBlocked = false; // later socket connections pass straight through to Blocksco
 event("fault_off", { target: "Blockscout REST and WebSocket", simulated: true });
 const bsUp = await waitHealth("Blockscout", "responding", 60_000);
 event("blockscout_recovered_after_s", { s: bsUp });
+check8("Blockscout shown responding again after the fault is removed (60 s)", bsUp != null, bsUp != null ? `after ${bsUp} s` : "not within 60 s");
 await sleep(8_000);
 await shot(a, "live-recovered-blockscout");
 
-// RPC outage
-await ctx.route(HOSTS.rpc, (r) => r.abort("connectionrefused"));
-event("fault_on", { target: "RPC", simulated: true, method: "client-side fault injection in the test browser" });
+// RPC outage (the negative control skips the injection, so the next assertion must fail)
+if (!NEGATIVE) await ctx.route(HOSTS.rpc, (r) => r.abort("connectionrefused"));
+else event("negative_control", { what: "RPC fault not injected" });
+event("fault_on", { target: "RPC", simulated: true, method: "client-side fault injection in the test browser", ...(NEGATIVE ? { skipped: true } : {}) });
 const rpcDown = await waitHealth("RPC", "unavailable", 45_000);
 event("rpc_marked_unavailable_after_s", { s: rpcDown });
+check8("RPC shown unavailable after fault injection (45 s)", rpcDown != null, rpcDown != null ? `after ${rpcDown} s` : "not shown within 45 s");
 await sleep(10_000);
 await shot(a, "live-outage-rpc");
 await ctx.unroute(HOSTS.rpc);
 event("fault_off", { target: "RPC", simulated: true });
 const rpcUp = await waitHealth("RPC", "responding", 60_000);
 event("rpc_recovered_after_s", { s: rpcUp });
+check8("RPC shown responding again after the fault is removed (60 s)", rpcUp != null, rpcUp != null ? `after ${rpcUp} s` : "not within 60 s");
 
 // Network reset: rewrite the genesis block hash in RPC responses (browser only).
 const FAKE = "0x" + "ab".repeat(32);
@@ -283,12 +341,16 @@ await ctx.route(HOSTS.rpc, async (route) => {
 await a.reload();
 const resetShown = await a.getByText("Network restarted.").waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
 event("reset_notice_shown", { shown: resetShown });
+check8("simulated genesis-hash change shows the network-reset notice (30 s)", resetShown, resetShown ? "notice shown" : "not shown within 30 s");
 await sleep(3_000);
 await shot(a, "live-network-reset");
 await ctx.unroute(HOSTS.rpc);
 await a.reload();
-await sleep(8_000);
-event("after_reset_cleared", { noticeGone: !(await a.getByText("Network restarted.").isVisible().catch(() => false)) });
+// Cleared means: the page is working again (RPC responding) and the notice has gone.
+const rpcAfterReset = await waitHealth("RPC", "responding", 30_000);
+const noticeGone = await a.getByText("Network restarted.").first().waitFor({ state: "hidden", timeout: 30_000 }).then(() => true).catch(() => false);
+event("after_reset_cleared", { noticeGone, rpcRespondingAfterS: rpcAfterReset });
+check8("the notice clears after the original RPC response is restored (30 s)", noticeGone && rpcAfterReset != null, `notice ${noticeGone ? "gone" : "still shown"}; RPC ${rpcAfterReset != null ? "responding" : "not responding"}`);
 
 // ---------------------------------------------------------------- E. steady-state request budget (one tab, 3 min, live)
 const steadyFrom = iso();
@@ -296,10 +358,13 @@ event("steady_state_start");
 await sleep(180_000);
 event("steady_state_end", { from: steadyFrom });
 
-writeFileSync(join(OUT, "browser-done.json"), JSON.stringify({ endedAt: iso(), detailHeight: H, multitab: assertions }, null, 2));
+writeFileSync(
+  join(OUT, "browser-done.json"),
+  JSON.stringify({ format: FORMAT, endedAt: iso(), detailHeight: H, negativeControl: NEGATIVE, assertions, multitab: assertions.filter((x) => x.group === "multitab") }, null, 2),
+);
 await browser.close();
 console.log(`wrote ${OUT}`);
 if (assertions.some((x) => !x.pass)) {
-  console.error(`multi-tab: ${assertions.filter((x) => !x.pass).length} assertion(s) failed`);
+  console.error(`app: ${assertions.filter((x) => !x.pass).length} assertion(s) failed: ${assertions.filter((x) => !x.pass).map((x) => x.name).join("; ")}`);
   process.exit(1);
 }

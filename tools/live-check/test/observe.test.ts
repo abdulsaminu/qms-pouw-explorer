@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ArrivalTracker, classify, expectedRates, parseDrainSeconds, parseMinutes, startLoop, type Clock, type Observation, type Observer } from "../lib/observe.ts";
+import { ArrivalTracker, checkRewardsPage, classify, expectedRates, parseDrainSeconds, parseMinutes, startLoop, type Clock, type Observation, type Observer } from "../lib/observe.ts";
 
 /** Deterministic clock: time only moves when the test advances it. */
 class FakeClock implements Clock {
@@ -162,7 +162,7 @@ describe("A. no permanent tracking cap", () => {
     const t = new ArrivalTracker(makeObserver(clock, () => null), { maxConcurrent: 2, maxQueued: 1, clock });
     expect([1, 2, 3, 4].map((h) => t.offer(h, "poll"))).toEqual(["started", "started", "queued", "dropped"]);
     expect(t.offer(2, "push")).toBe("duplicate");
-    expect(t.stats.droppedQueueFull).toEqual([{ height: 4, at: 0 }]);
+    expect(t.stats.droppedQueueFull).toEqual([{ height: 4, at: 0, source: "poll" }]);
     expect(t.inFlightCount).toBe(2);
     await clock.advance(91_000); // 1 and 2 finish; 3 starts from the queue
     // 3 was seen at 0 s, so its checks are already due: it runs them straight away.
@@ -183,7 +183,7 @@ describe("B. draining and outcome classification", () => {
     expect(t.stats.afterClose).toBe(1);
     await clock.advance(75_000);
     const d = await drained;
-    expect(d).toEqual({ timedOut: false, waitedMs: 70_000 });
+    expect(d).toEqual({ timedOut: false, waitedMs: 70_000, abandoned: 0 });
     expect(t.results).toEqual([expect.objectContaining({ height: 10, outcome: "not_enriched", checksDone: 5, checksPlanned: 5 })]);
   });
   it("an observation cut short by the drain limit is incomplete, never 'not enriched'", async () => {
@@ -251,5 +251,119 @@ describe("D. request budget", () => {
     expect(r.blockscoutWorstWithRetries).toBe(68);
     // Well under Blockscout's 300 per ~60 s window, even in the worst case.
     expect(r.blockscoutWorstWithRetries).toBeLessThan(300);
+  });
+});
+
+
+describe("1. the drain is hard-bounded (second review)", () => {
+  /** An observer that ignores its stop signal and never finishes on its own (a hung request). */
+  function hangingObserver() {
+    const pending: ((o: Observation) => void)[] = [];
+    const observer: Observer = ({ height, source, seenAt }) => new Promise<Observation>((resolve) => pending.push((o) => resolve({ ...o, height, source, seenAt })));
+    return { observer, pending };
+  }
+
+  it("returns by graceMs + abortGraceMs even if an observer never resolves, and records it as incomplete", async () => {
+    const clock = new FakeClock();
+    const { observer, pending } = hangingObserver();
+    const t = new ArrivalTracker(observer, { maxConcurrent: 4, maxQueued: 4, clock });
+    t.offer(7, "push");
+    let done = false;
+    const drained = t.drain(30_000, { abortGraceMs: 5_000 }).then((d) => {
+      done = true;
+      return d;
+    });
+    await clock.advance(34_999);
+    expect(done).toBe(false);
+    await clock.advance(1);
+    expect(done).toBe(true);
+    const d = await drained;
+    expect(d).toEqual({ timedOut: true, waitedMs: 35_000, abandoned: 1 });
+    expect(t.stats.abandoned).toBe(1);
+    expect(t.results).toHaveLength(1);
+    expect(t.results[0]).toMatchObject({ height: 7, outcome: "incomplete" });
+    expect(t.results[0]!.reason).toMatch(/abandoned/);
+    // A late answer from the hung observer is discarded, not counted twice or as a completed measurement.
+    pending[0]!({ height: 7, source: "push", seenAt: 0, outcome: "not_enriched", checksDone: 5, checksPlanned: 5 });
+    await flush();
+    expect(t.results).toHaveLength(1);
+    expect(t.outcomes()).toEqual({ enriched: 0, not_enriched: 0, incomplete: 1 });
+  });
+
+  it("accounts for every unfinished observation: well-behaved ones stop, hung ones are abandoned", async () => {
+    const clock = new FakeClock();
+    const hung = hangingObserver();
+    const good = makeObserver(clock, () => null);
+    const t = new ArrivalTracker((ctx) => (ctx.height % 2 ? hung.observer(ctx) : good(ctx)), { maxConcurrent: 8, maxQueued: 0, clock });
+    for (const h of [1, 2, 3, 4]) t.offer(h, "poll");
+    await clock.advance(20_000);
+    const drained = t.drain(10_000, { abortGraceMs: 2_000 });
+    await clock.advance(12_000);
+    const d = await drained;
+    expect(d.abandoned).toBe(2);
+    expect(t.results).toHaveLength(4);
+    expect(t.results.every((r) => r.outcome === "incomplete")).toBe(true);
+    const byHeight = Object.fromEntries(t.results.map((r) => [r.height, r.reason]));
+    expect(byHeight[2]).toMatch(/run ended after 3 of 5 checks/);
+    expect(byHeight[1]).toMatch(/abandoned/);
+  });
+
+  it("the polling loop's stop() is bounded too, and the cycle receives the stop signal", async () => {
+    const clock = new FakeClock();
+    let sawAbort = false;
+    const loop = startLoop(
+      (signal) =>
+        new Promise<void>(() => {
+          signal.addEventListener("abort", () => (sawAbort = true));
+        }),
+      10_000,
+      { clock, runImmediately: true },
+    );
+    await clock.advance(1_000);
+    const stopped = loop.stop(5_000);
+    await clock.advance(5_000);
+    expect(await stopped).toEqual({ timedOut: true });
+    expect(sawAbort).toBe(true);
+  });
+});
+
+describe("8. counts by source", () => {
+  it("keeps push and poll offers, duplicates and drops apart", async () => {
+    const clock = new FakeClock();
+    const t = new ArrivalTracker(makeObserver(clock, () => 1), { maxConcurrent: 1, maxQueued: 1, clock });
+    t.offer(1, "push"); // started
+    t.offer(2, "poll"); // queued
+    t.offer(3, "push"); // dropped, queue full
+    t.offer(1, "poll"); // duplicate seen by polling
+    t.offer(3, "push"); // duplicate (already dropped)
+    expect(t.stats.offeredBySource).toEqual({ push: 2, poll: 1 });
+    expect(t.stats.duplicatesBySource).toEqual({ push: 1, poll: 1 });
+    expect(t.stats.droppedQueueFull).toEqual([{ height: 3, at: 0, source: "push" }]);
+    const drained = t.drain(0, { abortGraceMs: 1_000 });
+    await clock.advance(1_000);
+    await drained;
+    expect(t.stats.droppedAtClose).toEqual([{ height: 2, at: 0, source: "poll" }]);
+  });
+});
+
+describe("7. rewards sample page check", () => {
+  const range = (top: number, n: number) => Array.from({ length: n }, (_, i) => top - i);
+  it("the intended page: newest first, starting at the finalized height", () => {
+    const r = checkRewardsPage({ finalized: 203717, requestedBlockNumber: 203718, pageHeights: range(203717, 50) });
+    expect(r).toMatchObject({ ok: true, top: 203717, bottom: 203668, count: 50, contiguous: true, aboveFinalized: 0, problems: [], notes: [] });
+  });
+  it("fails if the parameter were not a 'below N' cursor (heights above finalized come back)", () => {
+    const r = checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: range(150, 50) });
+    expect(r.ok).toBe(false);
+    expect(r.problems.join()).toMatch(/above finalized 100/);
+  });
+  it("fails on an ascending or empty page", () => {
+    expect(checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: [90, 91, 92] }).ok).toBe(false);
+    expect(checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: [] }).problems).toContain("page is empty");
+  });
+  it("notes, without failing, a page that starts a little below finalized or has a hole", () => {
+    const r = checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: [99, 98, 96, 95] });
+    expect(r.ok).toBe(true);
+    expect(r.notes).toEqual(["page starts at 99, 1 below finalized 100", "heights have gaps"]);
   });
 });

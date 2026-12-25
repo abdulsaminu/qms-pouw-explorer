@@ -24,6 +24,14 @@
  * Worst case with one retry per call: twice those (RPC ≤ 28, Blockscout ≤ 68/min).
  * One-off: start-up 4 RPC + 2 Blockscout; rewards sample 1 + ~15 RPC batches + 1 page.
  * Blockscout allows 300 requests per ~60 s window per address.
+ *
+ * Timeline: start-up reads (checks 1, 2) and the rewards sample (check 7) run
+ * first and are not part of the observation window. The window (checks 3–6)
+ * starts after them and lasts exactly --minutes. Then the probe stops taking
+ * arrivals, drains (--drain-seconds, hard-bounded) and writes summary.json.
+ *
+ * Log format: FORMAT below, in summary.json and in the first event
+ * (run_start). The analyser uses it to tell these logs from older ones.
  */
 import { mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
@@ -39,7 +47,9 @@ import {
   reconcileWithdrawals,
   type RawBsBlock,
 } from "../../packages/qms-data/src/index.ts";
-import { ArrivalTracker, classify, expectedRates, parseDrainSeconds, parseMinutes, realClock, startLoop, type Observation, type Observer } from "./lib/observe.ts";
+import { ArrivalTracker, checkRewardsPage, classify, expectedRates, parseDrainSeconds, parseMinutes, realClock, startLoop, type Observation, type Observer } from "./lib/observe.ts";
+
+const FORMAT = "qms-live-check/probe@3";
 
 const arg = (k: string, d: string) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -59,11 +69,14 @@ try {
   console.error(`probe: ${(e as Error).message}`);
   process.exit(2);
 }
-const STARTED = Date.now();
 const MAX_CONCURRENT = 12; // observations in progress at once (≈ 90 s each at ~6 blocks/min ⇒ ~9 needed)
 const MAX_QUEUED = 24; // waiting to start; beyond this an arrival is dropped and recorded
 const FINALITY_INTERVAL_MS = 10_000;
 const BS_FINALITY_EVERY = 3; // Blockscout finality comparison every 3rd finality cycle (30 s)
+/** After the drain limit, how long stopped observers may take to report before they are abandoned. */
+const ABORT_GRACE_MS = 5_000;
+/** How long shutdown waits for a finality cycle in progress. */
+const LOOP_STOP_MS = 20_000;
 const OUT = arg("out", join("live-results", new Date().toISOString().replace(/[:.]/g, "-")));
 mkdirSync(OUT, { recursive: true });
 const REQ = join(OUT, "requests.jsonl");
@@ -75,6 +88,7 @@ const event = (kind: string, data: Record<string, unknown>) => {
   console.log(`${line.t} ${kind} ${JSON.stringify(data, (_, v) => (typeof v === "bigint" ? v.toString() : v)).slice(0, 220)}`);
 };
 
+let lastRequestUrl: string | null = null;
 /** Instrumented fetch: logs every request; never retries on its own. */
 const logged = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -89,6 +103,7 @@ const logged = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     }
   }
   const t0 = Date.now();
+  lastRequestUrl = url;
   try {
     const res = await fetch(input, init);
     const rl = readRateLimitHeaders(res.headers, Date.now());
@@ -118,7 +133,19 @@ const safe = async <T>(label: string, f: () => Promise<T>): Promise<T | null> =>
   }
 };
 
-const summary: Record<string, unknown> = { data: STANDIN ? "SYNTHETIC (local stand-in)" : "LIVE (QMS Testnet 2)", startedAt: iso(), minutes: MINUTES, endpoints: { rpc: cfg.rpcUrl, blockscout: cfg.blockscoutApiUrl, socket: cfg.blockscoutSocketUrl } };
+/** Resolves with null when the signal aborts first (the request itself may keep running until its own timeout). */
+const orAbort = <T>(p: Promise<T>, signal: AbortSignal): Promise<T | null> =>
+  signal.aborted
+    ? Promise.resolve(null)
+    : new Promise<T | null>((resolve, reject) => {
+        const onAbort = () => resolve(null);
+        signal.addEventListener("abort", onAbort, { once: true });
+        p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+      });
+
+const summary: Record<string, unknown> = { format: FORMAT, data: STANDIN ? "SYNTHETIC (local stand-in)" : "LIVE (QMS Testnet 2)", startedAt: iso(), minutes: MINUTES, endpoints: { rpc: cfg.rpcUrl, blockscout: cfg.blockscoutApiUrl, socket: cfg.blockscoutSocketUrl } };
+
+event("run_start", { format: FORMAT, data: summary.data, minutes: MINUTES, drainMs: DRAIN_MS });
 
 // ---------------------------------------------------------------- 1. RPC identity
 const chainId = await safe("eth_chainId", () => rpc.chainId());
@@ -144,13 +171,21 @@ const ENRICH_OFFSETS = [5_000, 15_000, 30_000, 60_000, 90_000];
 const socketLog: { t: string; status: string }[] = [];
 const socketOpen = () => socketLog.at(-1)?.status === "open";
 
+// Every request an observer makes stops when the drain's limit passes: Blockscout reads take the
+// signal (and abort their fetch); the RPC header read is abandoned (viem's own 15 s timeout ends it).
 const observer: Observer = async ({ height, source, seenAt, signal }) => {
-  const header = await safe(`rpc header ${height}`, () => rpc.header(height));
+  const header = await safe(`rpc header ${height}`, () => orAbort(rpc.header(height), signal));
   const checks: { at: number; ok: boolean; enriched: boolean; hash?: string }[] = [];
   for (const off of ENRICH_OFFSETS) {
     await realClock.sleep(seenAt + off - Date.now(), signal);
     if (signal.aborted) break;
-    const b = await safe(`bs block ${height}`, () => bs.block(height));
+    let b: RawBsBlock | null = null;
+    try {
+      b = await bs.block(height, signal);
+    } catch (e) {
+      if (signal.aborted) break; // stopped by the drain: not a failed check
+      event("error", { label: `bs block ${height}`, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) });
+    }
     checks.push({ at: Date.now(), ok: !!b, enriched: !!b && isEnriched(b), ...(b ? { hash: b.hash.toLowerCase() } : {}) });
     if (b && isEnriched(b)) break;
   }
@@ -185,72 +220,22 @@ const offer = (height: number, source: "push" | "poll") => {
   if (r === "dropped") event("c4_dropped", { height, source, reason: "queue full", inFlight: tracker.inFlightCount, queued: tracker.queuedCount });
 };
 
-const sock = !cfg.blockscoutSocketUrl
-  ? (event("c3_socket_status", { status: "disabled (no socket URL)" }), { close() {} })
-  : connectBlockSocket(cfg, {
-      onNewBlock: (b) => {
-        event("c3_push", { height: b.height, hash: b.hash });
-        offer(b.height, "push");
-      },
-      onStatus: (s) => {
-        socketLog.push({ t: iso(), status: s });
-        event("c3_socket_status", { status: s });
-      },
-    });
-
-// ---------------------------------------------------------------- 5. finality (and the arrival fallback)
-const finality: {
-  t: string;
-  head: number | null;
-  rpcFinalized: number | null;
-  bsFinalityAtRpcFinalized?: string | null;
-  bsFinalityAbove?: string | null;
-  /** RPC finalized read again after the Blockscout reads. "Blockscout ahead" counts only if this still says so. */
-  rpcFinalizedAfter?: number | null;
-  bsAheadConfirmed?: boolean | null;
-}[] = [];
-let finTick = 0;
-let lastHead = head0 ?? 0;
-// Self-scheduling: a slow cycle delays the next instead of overlapping it.
-// Head and finalized are read in one batched HTTP request.
-const finLoop = startLoop(
-  async () => {
-    finTick++;
-    const pair = await safe("finalized+head", () => rpc.finalizedAndHead());
-    const h = pair?.head ?? null;
-    const f = pair?.finalized ?? null;
-    const row: (typeof finality)[number] = { t: iso(), head: h, rpcFinalized: f };
-    // Arrival fallback: while the socket is not open, new heights come from this reading.
-    if (h != null && h > lastHead) {
-      if (!socketOpen() && lastHead > 0) for (let x = lastHead + 1; x <= h; x++) offer(x, "poll");
-      lastHead = h;
-    }
-    if (f != null && finTick % BS_FINALITY_EVERY === 0) {
-      // Every 30 s: what does Blockscout say at the RPC finalized height and just above it?
-      const [at, above] = await Promise.all([safe("bs fin", () => bs.block(f)), safe("bs fin+1", () => bs.block(f + 1))]);
-      row.bsFinalityAtRpcFinalized = at?.finality ?? null;
-      row.bsFinalityAbove = above?.finality ?? null;
-      // The reads are seconds apart; finality may have advanced in between. Re-read the RPC tag
-      // after Blockscout, as the app does, before calling Blockscout "ahead".
-      if (row.bsFinalityAbove === "finalized") {
-        row.rpcFinalizedAfter = await safe("finalized after", () => rpc.finalizedHeight());
-        row.bsAheadConfirmed = row.rpcFinalizedAfter == null ? null : row.rpcFinalizedAfter < f + 1;
-      }
-    }
-    finality.push(row);
-    event("c5_finality", row as unknown as Record<string, unknown>);
-  },
-  FINALITY_INTERVAL_MS,
-  { onError: (e) => event("error", { label: "finality loop", error: String(e) }) },
-);
-
 // ---------------------------------------------------------------- 7. rewards and N+1 withdrawals
+// Blockscout pages blocks by keyset: ?block_number=N returns the page of heights below N, newest
+// first. N = finalized + 1 therefore asks for finalized, finalized − 1, … The page actually
+// returned is checked (checkRewardsPage) and only heights at or below finalized are sampled.
 async function rewards() {
   const fin = await safe("finalized", () => rpc.finalizedHeight());
-  const page = await safe("blocks for rewards", () => bs.blocks({ cursor: (fin ?? 0) + 1 }));
-  if (!page || fin == null) return null;
+  if (fin == null) return null;
+  const requested = fin + 1;
+  const page = await safe("blocks for rewards", () => bs.blocks({ cursor: requested }));
+  const requestUrl = lastRequestUrl;
+  if (!page) return null;
+  const heights = page.items.map((b: RawBsBlock) => b.height);
+  summary.c7Sample = { requestUrl, ...checkRewardsPage({ finalized: fin, requestedBlockNumber: requested, pageHeights: heights }), pageHeights: heights };
+  event("c7_sample", summary.c7Sample as Record<string, unknown>);
   const rows = [];
-  for (const raw of page.items.filter((b: RawBsBlock) => isEnriched(b)).slice(0, 15)) {
+  for (const raw of page.items.filter((b: RawBsBlock) => b.height <= fin && isEnriched(b)).slice(0, 15)) {
     const [hN, hN1] = await Promise.all([safe(`rpc ${raw.height}`, () => rpc.rawBlock(raw.height)), safe(`rpc ${raw.height + 1}`, () => rpc.header(raw.height + 1))]);
     if (!hN || !hN1) continue;
     const b = mergeBlock({ header: normaliseHeader(hN), explorer: raw, qubo: null, finalizedHeight: fin });
@@ -281,19 +266,106 @@ const rewardsRows = await rewards();
 summary.c7 = rewardsRows;
 event("c7_rewards", { blocks: rewardsRows?.length ?? 0, matches: rewardsRows?.filter((r) => r.reconciliation === "match").length ?? 0 });
 
-// Observation window, measured from the start of the run.
-await realClock.sleep(STARTED + MINUTES * 60_000 - Date.now());
-event("window_end", { minutes: MINUTES, inFlight: tracker.inFlightCount, queued: tracker.queuedCount });
+// ---------------------------------------------------------------- observation window (checks 3–6)
+// Starts here, after the start-up reads and the rewards sample, and lasts exactly MINUTES.
+const WINDOW_MS = MINUTES * 60_000;
+const WINDOW_START = Date.now();
+event("window_start", { minutes: MINUTES });
+let pushFrames = 0;
+const sock = !cfg.blockscoutSocketUrl
+  ? (event("c3_socket_status", { status: "disabled (no socket URL)" }), { close() {} })
+  : connectBlockSocket(cfg, {
+      onNewBlock: (b) => {
+        pushFrames++;
+        event("c3_push", { height: b.height, hash: b.hash });
+        offer(b.height, "push");
+      },
+      onStatus: (s) => {
+        socketLog.push({ t: iso(), status: s });
+        event("c3_socket_status", { status: s });
+      },
+    });
 
-// Stop accepting arrivals and stop polling; let outstanding observations finish
-// their scheduled checks (up to DRAIN_MS), then record any still running as incomplete.
-await finLoop.stop();
+// ---------------------------------------------------------------- 5. finality (and the arrival fallback)
+const finality: {
+  t: string;
+  head: number | null;
+  rpcFinalized: number | null;
+  bsFinalityAtRpcFinalized?: string | null;
+  bsFinalityAbove?: string | null;
+  /** RPC finalized read again after the Blockscout reads. "Blockscout ahead" counts only if this still says so. */
+  rpcFinalizedAfter?: number | null;
+  bsAheadConfirmed?: boolean | null;
+}[] = [];
+let finTick = 0;
+/** Highest head seen; set by the first cycle at the window start (blocks before it are not observed). */
+let lastHead: number | null = null;
+// Self-scheduling: a slow cycle delays the next instead of overlapping it.
+// Head and finalized are read in one batched HTTP request.
+const finLoop = startLoop(
+  async (stop) => {
+    finTick++;
+    const pair = await safe("finalized+head", () => orAbort(rpc.finalizedAndHead(), stop));
+    const h = pair?.head ?? null;
+    const f = pair?.finalized ?? null;
+    const row: (typeof finality)[number] = { t: iso(), head: h, rpcFinalized: f };
+    // Arrival fallback: while the socket is not open, new heights come from this reading.
+    if (h != null && lastHead == null) lastHead = h;
+    else if (h != null && lastHead != null && h > lastHead) {
+      if (!socketOpen()) for (let x = lastHead + 1; x <= h; x++) offer(x, "poll");
+      lastHead = h;
+    }
+    if (f != null && finTick % BS_FINALITY_EVERY === 0) {
+      // Every 30 s: what does Blockscout say at the RPC finalized height and just above it?
+      const [at, above] = await Promise.all([safe("bs fin", () => bs.block(f, stop)), safe("bs fin+1", () => bs.block(f + 1, stop))]);
+      row.bsFinalityAtRpcFinalized = at?.finality ?? null;
+      row.bsFinalityAbove = above?.finality ?? null;
+      // The reads are seconds apart; finality may have advanced in between. Re-read the RPC tag
+      // after Blockscout, as the app does, before calling Blockscout "ahead".
+      if (row.bsFinalityAbove === "finalized") {
+        row.rpcFinalizedAfter = await safe("finalized after", () => orAbort(rpc.finalizedHeight(), stop));
+        row.bsAheadConfirmed = row.rpcFinalizedAfter == null ? null : row.rpcFinalizedAfter < f + 1;
+      }
+    }
+    finality.push(row);
+    event("c5_finality", row as unknown as Record<string, unknown>);
+  },
+  FINALITY_INTERVAL_MS,
+  // The first cycle runs at the window start and sets the head baseline.
+  { runImmediately: true, onError: (e) => event("error", { label: "finality loop", error: String(e) }) },
+);
+
+
+await realClock.sleep(WINDOW_START + WINDOW_MS - Date.now());
+const WINDOW_END = Date.now();
+event("window_end", { minutes: MINUTES, measuredMs: WINDOW_END - WINDOW_START, inFlight: tracker.inFlightCount, queued: tracker.queuedCount });
+
+// Stop accepting arrivals and stop polling; let outstanding observations finish their scheduled
+// checks (up to DRAIN_MS), then stop the rest. Hard-bounded: returns within DRAIN_MS + ABORT_GRACE_MS.
+const loopStop = await finLoop.stop(LOOP_STOP_MS);
+if (loopStop.timedOut) event("error", { label: "finality loop", error: `cycle still running ${LOOP_STOP_MS / 1000} s after stop; abandoned` });
 sock.close();
-const drain = await tracker.drain(DRAIN_MS);
-event("drain", { ...drain, graceMs: DRAIN_MS });
+const drain = await tracker.drain(DRAIN_MS, { abortGraceMs: ABORT_GRACE_MS });
+event("drain", { ...drain, graceMs: DRAIN_MS, abortGraceMs: ABORT_GRACE_MS });
 
 const outcomes = tracker.outcomes();
-summary.c3 = { socket: socketLog, pushes: tracker.results.filter((r) => r.source === "push").length + tracker.stats.droppedQueueFull.length };
+const st = tracker.stats;
+const bySource = (src: "push" | "poll") => ({
+  offered: st.offeredBySource[src],
+  completed: tracker.results.filter((r) => r.source === src && !/abandoned/.test(r.reason ?? "")).length,
+  abandoned: tracker.results.filter((r) => r.source === src && /abandoned/.test(r.reason ?? "")).length,
+  droppedQueueFull: st.droppedQueueFull.filter((d) => d.source === src).length,
+  droppedAtClose: st.droppedAtClose.filter((d) => d.source === src).length,
+  duplicates: st.duplicatesBySource[src],
+});
+summary.window = { requestedMs: WINDOW_MS, startedAt: new Date(WINDOW_START).toISOString(), endedAt: new Date(WINDOW_END).toISOString(), measuredMs: WINDOW_END - WINDOW_START };
+summary.c3 = {
+  socket: socketLog,
+  /** WebSocket new_block frames received (including repeats of a height). */
+  frames: pushFrames,
+  push: bySource("push"),
+  poll: bySource("poll"),
+};
 summary.c4 = {
   outcomes,
   stats: tracker.stats,
@@ -308,6 +380,6 @@ summary.budget = {
 };
 summary.endedAt = iso();
 writeFileSync(join(OUT, "summary.json"), JSON.stringify(summary, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2));
-event("probe_end", { outcomes, dropped: tracker.stats.droppedQueueFull.length + tracker.stats.droppedAtClose.length });
+event("probe_end", { format: FORMAT, outcomes, droppedQueueFull: st.droppedQueueFull.length, droppedAtClose: st.droppedAtClose.length, abandoned: st.abandoned });
 console.log(`\nwrote ${OUT}`);
 process.exit(0);

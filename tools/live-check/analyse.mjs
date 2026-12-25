@@ -4,8 +4,19 @@
  *
  *   node tools/live-check/analyse.mjs <dir>
  *
- * Exit codes: 0 complete; 2 incomplete or unreliable (malformed or truncated
- * logs, interrupted run, failed multi-tab assertions); 1 usage error.
+ * Status (machine-readable `status`, and the exit code):
+ *   complete     0  every run reached its end marker, and coverage is complete
+ *   failed       2  an assertion failed (multi-tab or check 8)
+ *   incomplete   2  a log is malformed or cut off, a run was interrupted or its
+ *                   completion cannot be verified, or observations are missing
+ *                   (dropped, abandoned or incomplete), or the window was short
+ *   unconfirmed  3  an older probe log (format probe@1, recognised by its shape)
+ *                   that predates end markers: parsed, but completion cannot be
+ *                   shown; never reported as complete
+ *   (usage error 1)
+ *
+ * Run status (did the run end normally?) and measurement coverage (was every
+ * block in the window observed to a result?) are reported separately.
  *
  * Nothing is dropped silently: every malformed line is listed with file and
  * line number, and figures from an interrupted run are labelled as partial.
@@ -30,7 +41,9 @@ const host = (u) => {
     return "(unparseable URL)";
   }
 };
-const isQmsHost = (h) => /rpc\.testnet\.qms\.finance|testnet\.qmsscan\.io/.test(h);
+const QMS_HOSTS = /rpc\.testnet\.qms\.finance|testnet\.qmsscan\.io/;
+/** The local stand-in plays the part of the QMS hosts in a SYNTHETIC run. */
+const STANDIN_HOST = /^127\.0\.0\.1:8599$/;
 
 /** @param {string} dir */
 export function analyse(dir) {
@@ -63,28 +76,132 @@ export function analyse(dir) {
 
   const fatal = problems.filter(isFatal);
   if (fatal.length) incomplete.push(`${fatal.length} malformed or truncated log line${fatal.length === 1 ? "" : "s"} (listed under Log integrity)`);
+  /** Failed assertions: status "failed". */
+  const failures = [];
+  /** Why measurement coverage is incomplete (the run may still have ended normally). */
+  const coverageGaps = [];
+  const has = (kind) => pevt.some((e) => e.kind === kind);
 
-  // Probe completeness: the probe writes "probe_end" after draining and writing summary.json.
+  // ------------------------------------------------------------ probe: format and completion
+  // probe@3: format in summary.json and in the first event (run_start); all end markers required.
+  // probe@2 (2d45b42): no format field, but c4.outcomes and window_end / drain / probe_end.
+  // probe@1 (up to e92e5c1): no format and no end markers. Recognised only by its exact shape,
+  //   and never reported as complete. Anything else without a verifiable marker is incomplete.
   const probeRan = logs.events.exists || logs.requests.exists || probe != null;
-  const probeEnded = pevt.some((e) => e.kind === "probe_end");
-  const legacyProbe = probe != null && !pevt.some((e) => e.kind === "window_end" || e.kind === "probe_end");
-  if (probeRan && !probeEnded && !legacyProbe) incomplete.push(probe ? "probe summary present but no probe_end event" : "probe was interrupted: no probe_end event and no summary.json");
+  const startEvt = pevt.find((e) => e.kind === "run_start");
+  const declared = probe?.format ?? startEvt?.format ?? null;
+  const markerKinds = ["run_start", "window_start", "window_end", "drain", "probe_end", "c4_dropped", "c7_sample"];
+  const c4IsArray = Array.isArray(probe?.c4);
+  const looksV2 = !declared && probe != null && probe.c4 != null && !c4IsArray && probe.c4.outcomes != null;
+  const looksV1 =
+    !declared &&
+    probe != null &&
+    c4IsArray &&
+    probe.c1 != null &&
+    logs.events.exists &&
+    !fatal.length &&
+    !markerKinds.some(has) &&
+    pevt.some((e) => e.kind === "c1_rpc_identity") &&
+    pevt.filter((e) => e.kind === "c4_block").every((e) => e.outcome === undefined);
+  const probeFormat = declared ?? (looksV2 ? "probe@2 (inferred)" : looksV1 ? "probe@1 (inferred)" : null);
+  const legacyProbe = looksV1;
+  let probeEnded = false;
+  if (probeRan) {
+    const missing = (kinds) => kinds.filter((k) => !has(k));
+    if (declared) {
+      const need = missing(["run_start", "window_start", "window_end", "drain", "probe_end"]);
+      if (!logs.events.exists) incomplete.push("probe: events.jsonl is missing, so completion cannot be verified");
+      else if (need.length) incomplete.push(`probe was interrupted: no ${need.join(", ")} event${need.length === 1 ? "" : "s"}`);
+      if (!probe) incomplete.push("probe: summary.json is missing or unreadable");
+      else if (probe.format !== declared || (startEvt && startEvt.format !== declared))
+        incomplete.push(`probe: format differs between summary.json (${probe.format ?? "none"}) and events.jsonl (${startEvt?.format ?? "none"})`);
+      probeEnded = logs.events.exists && !need.length && probe != null;
+    } else if (looksV2) {
+      const need = missing(["window_end", "drain", "probe_end"]);
+      if (!logs.events.exists) incomplete.push("probe: events.jsonl is missing, so completion cannot be verified");
+      else if (need.length) incomplete.push(`probe was interrupted: no ${need.join(", ")} event${need.length === 1 ? "" : "s"}`);
+      probeEnded = logs.events.exists && !need.length;
+    } else if (!looksV1) {
+      incomplete.push(
+        probe == null
+          ? "probe: no summary.json and no verifiable completion marker (run interrupted, or not a probe log)"
+          : "probe: log format not recognised and no verifiable completion marker",
+      );
+    }
+  }
+
+  // ------------------------------------------------------------ probe: measurement coverage
+  // A run can end normally and still miss blocks. Arrivals after the window are outside it and do not count.
+  const st = probe?.c4?.stats;
+  const c4Events = pevt.filter((e) => e.kind === "c4_block");
+  if (probeRan && !legacyProbe && probe?.c4 && !c4IsArray) {
+    const o = probe.c4.outcomes ?? {};
+    if (st?.droppedQueueFull?.length) coverageGaps.push(`${st.droppedQueueFull.length} block(s) dropped because the queue was full`);
+    if (st?.droppedAtClose?.length) coverageGaps.push(`${st.droppedAtClose.length} block(s) queued but not started by the deadline`);
+    if (st?.abandoned) coverageGaps.push(`${st.abandoned} observation(s) abandoned at the drain limit`);
+    const inc = (o.incomplete ?? 0) - (st?.abandoned ?? 0);
+    if (inc > 0) coverageGaps.push(`${inc} observation(s) incomplete (checks failed or cut short)`);
+  }
+  if (probe?.window) {
+    const short = probe.window.requestedMs - probe.window.measuredMs;
+    if (short > 2_000) coverageGaps.push(`observation window ${(probe.window.measuredMs / 1000).toFixed(1)} s, ${(short / 1000).toFixed(1)} s shorter than requested`);
+  } else if (declared) coverageGaps.push("observation window not recorded");
+  else if (looksV2) coverageGaps.push("observation window length not verifiable (probe@2 measured it from the start of the run, including start-up reads)");
+  if (probe?.c7Sample && probe.c7Sample.ok === false) coverageGaps.push(`rewards sample not from the intended heights: ${probe.c7Sample.problems.join("; ")}`);
+  if (coverageGaps.length) incomplete.push(`measurement coverage incomplete: ${coverageGaps.join("; ")}`);
+
+  // ------------------------------------------------------------ browser: completion and assertions
   const browserRan = logs.browserEvents.exists || logs.browserRequests.exists;
-  const browserEnded = existsSync(join(dir, "browser-done.json"));
-  if (browserRan && !browserEnded) incomplete.push("browser run was interrupted: no browser-done.json");
-  const failedAsserts = bevt.filter((e) => e.kind === "multitab_assert" && e.pass === false);
-  if (failedAsserts.length) incomplete.push(`${failedAsserts.length} multi-tab assertion${failedAsserts.length === 1 ? "" : "s"} failed`);
+  const donePath = join(dir, "browser-done.json");
+  let browserDone = null;
+  if (existsSync(donePath)) {
+    try {
+      browserDone = JSON.parse(readFileSync(donePath, "utf8"));
+    } catch (e) {
+      problems.push({ file: "browser-done.json", line: 0, kind: "malformed", message: `not valid JSON: ${e instanceof Error ? e.message : String(e)}`, snippet: "" });
+      incomplete.push("browser-done.json is unreadable");
+    }
+  }
+  const browserEnded = browserDone != null;
+  if (browserRan && !existsSync(donePath)) incomplete.push("browser run was interrupted: no browser-done.json");
+  const synthetic = /SYNTHETIC/.test(String(bevt.find((e) => e.kind === "run")?.data ?? ""));
+  const isQmsHost = (h) => QMS_HOSTS.test(h) || (synthetic && STANDIN_HOST.test(h));
+  const browserFormat = browserDone?.format ?? bevt.find((e) => e.kind === "run")?.format ?? null;
+  const asserts = bevt.filter((e) => e.kind === "multitab_assert" || e.kind === "check8_assert");
+  const failedAsserts = asserts.filter((e) => e.pass === false);
+  if (failedAsserts.length)
+    failures.push(`${failedAsserts.length} browser assertion${failedAsserts.length === 1 ? "" : "s"} failed (${[...new Set(failedAsserts.map((a) => (a.kind === "check8_assert" ? "check 8" : "multi-tab")))].join(", ")})`);
+  if (browserRan && browserFormat) {
+    // Current app.mjs: both assertion groups must be present, and agree with browser-done.json.
+    for (const [kind, label] of [
+      ["multitab_assert", "multi-tab"],
+      ["check8_assert", "check 8"],
+    ])
+      if (!bevt.some((e) => e.kind === kind)) incomplete.push(`browser: no ${label} assertions recorded`);
+    if (browserDone && Array.isArray(browserDone.assertions) && browserDone.assertions.some((a) => a.pass === false) !== failedAsserts.length > 0)
+      incomplete.push("browser: browser-done.json and browser-events.jsonl disagree on assertion results");
+  }
+
+  const status = failures.length ? "failed" : incomplete.length ? "incomplete" : legacyProbe ? "unconfirmed" : "complete";
 
   const data = probe?.data ?? (probeRan ? "probe run (no summary.json)" : "browser run");
   p(`# Live check summary — ${data}`);
   p();
-  p(
-    incomplete.length
-      ? `**Status: INCOMPLETE.** Do not read the figures below as completed measurements. ${incomplete.join("; ")}.`
-      : legacyProbe
-        ? "**Status: parsed, completeness not confirmable.** All logs parsed, but this probe log predates end markers (probe_end), so it cannot show that every observation finished."
-        : "**Status: complete.** All logs parsed; every run reached its end marker.",
-  );
+  const statusLine = {
+    failed: `**Status: FAILED.** ${[...failures, ...incomplete].join("; ")}.`,
+    incomplete: `**Status: INCOMPLETE.** Do not read the figures below as completed measurements. ${incomplete.join("; ")}.`,
+    unconfirmed:
+      "**Status: UNCONFIRMED (older log format).** All logs parsed, but this probe log (probe@1) predates end markers, so it cannot show that the run or every observation finished. Not a completed measurement.",
+    complete: "**Status: complete.** All logs parsed, every run reached its end marker, and measurement coverage is complete.",
+  }[status];
+  p(statusLine);
+  p();
+  if (probeRan) {
+    p(`- Probe log format: ${probeFormat ?? "not recognised"}`);
+    p(`- Probe run: ${probeEnded ? "ended normally (end markers present)" : legacyProbe ? "end not verifiable (older format)" : "**did not end normally, or its end cannot be verified**"}`);
+    p(`- Measurement coverage: ${legacyProbe ? "not verifiable (older format)" : coverageGaps.length ? `**incomplete**: ${coverageGaps.join("; ")}` : "complete: every block in the window was observed to a result"}`);
+  }
+  if (browserRan) p(`- Browser run: ${browserEnded ? "ended normally" : "**interrupted**"}; format ${browserFormat ?? "older (unlabelled)"}; assertions ${asserts.length - failedAsserts.length} passed, ${failedAsserts.length} failed`);
   p();
   p("## Log integrity");
   for (const l of Object.values(logs)) if (l.exists) p(`- ${l.file}: ${l.lines} lines, ${l.records.length} records, ${l.problems.length} problem${l.problems.length === 1 ? "" : "s"}`);
@@ -100,7 +217,8 @@ export function analyse(dir) {
   if (probeRan) {
     const partial = probeEnded || legacyProbe ? "" : " (partial: run interrupted)";
     p();
-    p(`Probe ${probe?.startedAt ?? pevt[0]?.t ?? "?"} → ${probe?.endedAt ?? "not finished"}${probe?.minutes ? ` (${probe.minutes} min window)` : ""}`);
+    p(`Probe ${probe?.startedAt ?? pevt[0]?.t ?? "?"} → ${probe?.endedAt ?? "not finished"}${probe?.minutes ? ` (${probe.minutes} min window requested)` : ""}`);
+    if (probe?.window) p(`Observation window (after start-up and the rewards sample): ${probe.window.startedAt} → ${probe.window.endedAt}, ${(probe.window.measuredMs / 1000).toFixed(1)} s measured of ${(probe.window.requestedMs / 1000).toFixed(0)} s requested`);
     const c1 = probe?.c1 ?? pevt.find((e) => e.kind === "c1_rpc_identity");
     const c2 = probe?.c2 ?? pevt.find((e) => e.kind === "c2_blockscout_rest");
     p();
@@ -116,24 +234,36 @@ export function analyse(dir) {
     p(`## 3. WebSocket${partial}`);
     const statuses = pevt.filter((e) => e.kind === "c3_socket_status");
     p(`Status changes: ${statuses.map((s) => `${s.t} ${s.status}`).join("; ") || "none"}`);
-    p(`Pushes received: ${pevt.filter((e) => e.kind === "c3_push").length}`);
+    const c3 = probe?.c3;
+    if (c3 && c3.push && c3.poll) {
+      p(`- WebSocket new_block frames received: ${c3.frames}`);
+      p();
+      p("| arrivals | unique blocks offered | observed to a result | abandoned | dropped (queue full) | dropped (at deadline) | repeats ignored |");
+      p("|---|---|---|---|---|---|---|");
+      for (const [k, v] of [
+        ["WebSocket push", c3.push],
+        ["Polling (socket not open)", c3.poll],
+      ])
+        p(`| ${k} | ${v.offered} | ${v.completed} | ${v.abandoned} | ${v.droppedQueueFull} | ${v.droppedAtClose} | ${v.duplicates} |`);
+    } else
+      p(`Push frames logged (c3_push events): ${pevt.filter((e) => e.kind === "c3_push").length}${c3?.pushes != null ? `. The older summary's "pushes" figure (${c3.pushes}) mixes observations with drops, so it is not shown as a push count.` : ""}`);
 
     p(`## 4. Arrival and enrichment${partial}`);
-    const c4 = pevt.filter((e) => e.kind === "c4_block");
+    const c4 = c4Events;
     const outcomeOf = (e) => e.outcome ?? (num(e.enrichedWithinS) >= 0 ? "enriched" : "unknown");
     const counts = { enriched: 0, not_enriched: 0, incomplete: 0, unknown: 0 };
     for (const e of c4) counts[outcomeOf(e)] = (counts[outcomeOf(e)] ?? 0) + 1;
     const droppedFull = pevt.filter((e) => e.kind === "c4_dropped");
-    const st = probe?.c4?.stats;
     const drain = pevt.find((e) => e.kind === "drain");
     const windowEnd = pevt.find((e) => e.kind === "window_end");
     p(`Observed blocks: ${c4.length}.`);
     p(`- Enriched within the observation: ${counts.enriched}`);
     p(`- Not enriched after all scheduled checks: ${counts.not_enriched}`);
     p(`- Observation incomplete or interrupted: ${counts.incomplete}${counts.unknown ? `; outcome not recorded (older log format): ${counts.unknown}` : ""}`);
-    p(`- Dropped, queue full: ${droppedFull.length}; queued but not started at the deadline: ${st?.droppedAtClose?.length ?? "n/a"}; arrivals after the deadline (not observed): ${st?.afterClose ?? "n/a"}`);
+    p(`- Dropped, queue full: ${droppedFull.length}; queued but not started at the deadline: ${st?.droppedAtClose?.length ?? "n/a"}; abandoned at the drain limit: ${st?.abandoned ?? "n/a"}`);
+    p(`- Arrivals after the window closed (outside the window, not a coverage gap): ${st?.afterClose ?? "n/a"}`);
     if (windowEnd && !drain) p(`- **Run ended during the drain**: ${windowEnd.inFlight} observation(s) were in progress and have no result.`);
-    if (drain) p(`- Drain: waited ${(drain.waitedMs / 1000).toFixed(1)} s of ${(drain.graceMs / 1000).toFixed(0)} s${drain.timedOut ? "; time limit reached, remaining observations recorded as incomplete" : ""}`);
+    if (drain) p(`- Drain: waited ${(drain.waitedMs / 1000).toFixed(1)} s of ${(drain.graceMs / 1000).toFixed(0)} s${drain.timedOut ? `; time limit reached, remaining observations stopped and recorded as incomplete${drain.abandoned ? ` (${drain.abandoned} did not stop and were abandoned)` : ""}` : ""}`);
     const en = c4.filter((e) => outcomeOf(e) === "enriched").map((e) => num(e.enrichedWithinS)).filter(Number.isFinite);
     const lag = c4.map((e) => num(e.seenLagS ?? e.pushLagS)).filter(Number.isFinite);
     p(`Seen lag after block timestamp: median ${median(lag)} s (${range(lag)})`);
@@ -156,6 +286,10 @@ export function analyse(dir) {
 
     p(`## 7. Rewards and N+1 withdrawals${partial}`);
     const c7 = probe?.c7 ?? [];
+    const cs = probe?.c7Sample;
+    if (cs) {
+      p(`Sample page: ${cs.requestUrl ?? "(URL not recorded)"} → heights ${cs.top ?? "—"} to ${cs.bottom ?? "—"} (${cs.count} blocks); finalized ${cs.finalized}; ${cs.ok ? "intended range (all at or below finalized, newest first)" : `**not the intended range**: ${cs.problems.join("; ")}`}${cs.notes?.length ? `; notes: ${cs.notes.join("; ")}` : ""}`);
+    } else if (probe) p("Sample page: not checked (older log format).");
     if (!probe) p(`No summary.json: ${pevt.find((e) => e.kind === "c7_rewards") ? "the sample ran (see events.jsonl), but per-block rows are only in summary.json" : "the sample did not complete"}.`);
     p(`Blocks: ${c7.length}; reconciliation match ${c7.filter((r) => r.reconciliation === "match").length}, differs ${c7.filter((r) => r.reconciliation === "differs").length}, n/a ${c7.filter((r) => r.reconciliation === "not_available").length}`);
     if (c7.length) {
@@ -210,25 +344,41 @@ export function analyse(dir) {
       for (const [k, n] of Object.entries(by).sort((x, y) => y[1] - x[1])) p(`- ${k}: ${n} (${(n / mins).toFixed(1)}/min)`);
     } else if (!browserEnded) p("Steady-state window not reached.");
 
-    const asserts = bevt.filter((e) => e.kind === "multitab_assert");
     p();
-    p(`## Multi-tab coordination${partial}`);
-    if (!asserts.length) p("No assertions recorded (log from an older app.mjs, or the run stopped before this section).");
-    else {
+    p("Traffic to QMS hosts by tab (HTTP requests and WebSocket connections counted separately):");
+    p();
+    p("| tab | HTTP requests to QMS | WebSocket connections opened to QMS | WebSocket frames received |");
+    p("|---|---|---|---|");
+    const tabs = [...new Set([...breq.map((r) => r.tab), ...bevt.filter((e) => e.tab).map((e) => e.tab)])].filter(Boolean).sort();
+    for (const t of tabs)
+      p(`| ${t} | ${breq.filter((r) => r.tab === t && isQmsHost(r.host)).length} | ${bevt.filter((e) => e.kind === "websocket_open" && e.tab === t && e.qms !== false).length} | ${bevt.filter((e) => e.kind === "websocket_close" && e.tab === t).reduce((a, e) => a + (e.frames ?? 0), 0)} |`);
+
+    const table = (rows) => {
       p("| assertion | result | detail |");
       p("|---|---|---|");
-      for (const a of asserts) p(`| ${a.name} | ${a.pass ? "pass" : "**FAIL**"} | ${String(a.detail ?? "").replace(/\|/g, "\\|")} |`);
-    }
+      for (const a of rows) p(`| ${a.name} | ${a.pass ? "pass" : "**FAIL**"} | ${String(a.detail ?? "").replace(/\|/g, "\\|")} |`);
+    };
+    const mt = asserts.filter((e) => e.kind === "multitab_assert");
+    p();
+    p(`## Multi-tab coordination${partial}`);
+    if (!mt.length) p("No assertions recorded (log from an older app.mjs, or the run stopped before this section).");
+    else table(mt);
 
     p();
     p(`## Check 8: SIMULATED faults (client-side fault injection)${partial}`);
     p("These faults were injected inside the test browser only. They are not upstream outages and not a real QMS network reset; QMS services were not disturbed.");
+    const c8 = asserts.filter((e) => e.kind === "check8_assert");
+    if (c8.length) {
+      p();
+      table(c8);
+      p();
+    } else p("No check 8 assertions recorded (log from an older app.mjs, or the run stopped before this section).");
     for (const e of bevt.filter((e) => /^(fault_|reset_|blockscout_|rpc_|after_reset)/.test(String(e.kind))))
       p(`- ${e.t} ${e.kind} ${JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => k !== "t" && k !== "kind")))}`);
 
     p();
     p("## Other browser events");
-    for (const e of bevt.filter((e) => !["screenshot", "websocket_new_block", "multitab_assert"].includes(String(e.kind)) && !/^(fault_|reset_|blockscout_|rpc_|after_reset)/.test(String(e.kind))))
+    for (const e of bevt.filter((e) => !["screenshot", "websocket_new_block", "multitab_assert", "check8_assert"].includes(String(e.kind)) && !/^(fault_|reset_|blockscout_|rpc_|after_reset)/.test(String(e.kind))))
       p(`- ${e.t} ${e.kind} ${JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => k !== "t" && k !== "kind")))}`);
     p(`- WebSocket new_block frames seen in the browser: ${bevt.filter((e) => e.kind === "websocket_new_block").length}`);
     const tabB = breq.filter((r) => r.tab === "B" && isQmsHost(r.host));
@@ -236,7 +386,16 @@ export function analyse(dir) {
   }
 
   if (!probeRan && !browserRan) incomplete.push("no live-check logs found in this directory");
-  return { markdown: out.join("\n") + "\n", status: incomplete.length ? "incomplete" : "complete", reasons: incomplete, problems };
+  const finalStatus = !probeRan && !browserRan ? "incomplete" : status;
+  return {
+    markdown: out.join("\n") + "\n",
+    status: finalStatus,
+    reasons: [...failures, ...incomplete],
+    problems,
+    runEnded: { probe: probeRan ? probeEnded : null, browser: browserRan ? browserEnded : null },
+    coverage: probeRan ? (legacyProbe ? "unverifiable" : coverageGaps.length ? "incomplete" : "complete") : null,
+    probeFormat,
+  };
 }
 
 // ------------------------------------------------------------ CLI
@@ -250,8 +409,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   writeFileSync(join(dir, "summary.md"), r.markdown);
   console.log(r.markdown);
   if (r.status !== "complete") {
-    console.error(`analyse: INCOMPLETE: ${r.reasons.join("; ")}`);
+    console.error(`analyse: ${r.status.toUpperCase()}: ${r.reasons.join("; ") || "older log format; completion cannot be shown"}`);
     for (const x of r.problems.filter(isFatal)) console.error(`  ${x.file}:${x.line}: ${x.kind}: ${x.message}`);
-    process.exit(2);
+    process.exit(r.status === "unconfirmed" ? 3 : 2);
   }
 }

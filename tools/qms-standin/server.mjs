@@ -16,7 +16,8 @@
  *         unindexed=H: Blockscout answers 404 for block H; ahead=H: Blockscout calls H finalized before the RPC does;
  *         clear=1 removes mismatch, unindexed and ahead;
  *         finstuck=1: the RPC "finalized" tag errors while the head keeps moving;
- *         gaps=1: Blockscout lists the newest blocks out of order, skipping some heights for ~8 s)
+ *         gaps=1: Blockscout lists the newest blocks out of order, skipping some heights for ~8 s;
+ *         blockscout=hang: Blockscout REST accepts requests and never answers)
  *
  * Patterns modelled on Testnet 2 (21 Dec 2026 samples): ~10 s blocks
  * (1–41 s), PoUW enrichment 5–50 s after a block appears, finalized ≈ head − 2,
@@ -276,6 +277,8 @@ function route(req, res) {
   }
   if (p.startsWith("/api/v2/")) {
     if (ctl.blockscout === "down") return json(res, 503, { message: "Service Unavailable" });
+    // blockscout=hang: accept the request and never answer (a hung upstream), to test shutdown bounds.
+    if (ctl.blockscout === "hang") return;
     if (p === "/api/v2/stats")
       return json(res, 200, { average_block_time: 9730, finalized_block_number: finalized(), total_blocks: String(head() + 1), total_transactions: "4200000", gas_prices: null, network_utilization_percentage: 12.5 });
     if (p === "/api/v2/blocks") {
