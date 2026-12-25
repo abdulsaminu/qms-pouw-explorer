@@ -37,6 +37,7 @@
 import { chromium } from "../../node_modules/playwright/index.mjs";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { expectedAssertions, isQmsHost, isQmsUrl } from "./lib/browser.mjs";
 
 const arg = (k, d) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -57,9 +58,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** --standin: point every check at the local synthetic stand-in (results are SYNTHETIC, for testing this script). */
 const STANDIN = process.argv.includes("--standin");
 const HOSTS = STANDIN
-  ? { qms: /127\.0\.0\.1:8599/, blockscoutRest: /127\.0\.0\.1:8599\/api\/v2\//, blockscoutSocket: /127\.0\.0\.1:8599\/socket/, rpc: /127\.0\.0\.1:8599\/rpc/ }
-  : { qms: /(rpc\.testnet\.qms\.finance|testnet\.qmsscan\.io)/, blockscoutRest: /testnet\.qmsscan\.io\/api\/v2\//, blockscoutSocket: /testnet\.qmsscan\.io/, rpc: /rpc\.testnet\.qms\.finance/ };
-const QMS = HOSTS.qms;
+  ? { blockscoutRest: /127\.0\.0\.1:8599\/api\/v2\//, blockscoutSocket: /127\.0\.0\.1:8599\/socket/, rpc: /127\.0\.0\.1:8599\/rpc/ }
+  : { blockscoutRest: /testnet\.qmsscan\.io\/api\/v2\//, blockscoutSocket: /testnet\.qmsscan\.io/, rpc: /rpc\.testnet\.qms\.finance/ };
 const FORMAT = "qms-live-check/browser@2";
 const NEGATIVE = process.argv.includes("--negative-control");
 if (NEGATIVE && !STANDIN) {
@@ -75,7 +75,10 @@ const wsOpenAt = (tab, t = Date.now()) => (wsLog[tab] ?? []).filter((w) => w.ope
 const qmsLog = {};
 const qmsSince = (tab, t0, t1 = Date.now()) => (qmsLog[tab] ?? []).filter((t) => t >= t0 && t <= t1).length;
 const assertions = [];
+const EXPECTED = new Set(expectedAssertions(STANDIN).map((a) => `${a.group}: ${a.name}`));
 function assertThat(group, name, pass, detail) {
+  // The analyser requires exactly the listed assertions, so an unlisted one is a mistake in this script.
+  if (!EXPECTED.has(`${group}: ${name}`)) throw new Error(`app: assertion not listed in lib/browser.mjs: ${group}: ${name}`);
   assertions.push({ group, name, pass, detail });
   event(group === "check8" ? "check8_assert" : "multitab_assert", { name, pass, detail });
 }
@@ -110,7 +113,7 @@ function instrument(page, tab) {
     } catch {}
     const u = new URL(r.url());
     page.__req = (page.__req ?? 0) + 1;
-    if (QMS.test(u.host)) (qmsLog[tab] ??= []).push(Date.now());
+    if (isQmsHost(u.host, STANDIN)) (qmsLog[tab] ??= []).push(Date.now());
     r.__t = Date.now();
     r.__rec = { t: iso(), tab, method: r.method(), host: u.host, path: u.pathname + u.search, rpcMethod };
   });
@@ -121,11 +124,7 @@ function instrument(page, tab) {
   page.on("requestfailed", (r) => appendFileSync(LOG, JSON.stringify({ ...r.__rec, failed: r.failure()?.errorText ?? "failed", ms: Date.now() - r.__t }) + "\n"));
   page.on("websocket", (ws) => {
     wsOpened++;
-    let qms = false;
-    try {
-      const u = new URL(ws.url());
-      qms = QMS.test(u.host) || HOSTS.blockscoutSocket.test(ws.url());
-    } catch {}
+    const qms = isQmsUrl(ws.url(), STANDIN);
     const rec = { opened: Date.now(), closed: null, url: ws.url() };
     if (qms) (wsLog[tab] ??= []).push(rec);
     event("websocket_open", { tab, url: ws.url(), qms });
@@ -138,7 +137,7 @@ function instrument(page, tab) {
     });
     ws.on("close", () => {
       rec.closed = Date.now();
-      event("websocket_close", { tab, frames });
+      event("websocket_close", { tab, url: ws.url(), qms, frames });
     });
   });
   page.on("pageerror", (e) => event("pageerror", { tab, message: e.message }));

@@ -27,8 +27,11 @@
  *
  * Timeline: start-up reads (checks 1, 2) and the rewards sample (check 7) run
  * first and are not part of the observation window. The window (checks 3–6)
- * starts after them and lasts exactly --minutes. Then the probe stops taking
- * arrivals, drains (--drain-seconds, hard-bounded) and writes summary.json.
+ * starts after them and lasts exactly --minutes. At the deadline the probe
+ * first stops taking arrivals (window_end marks that moment), then closes the
+ * socket, stops polling, drains the observations already accepted
+ * (--drain-seconds, hard-bounded) and writes summary.json. Arrivals after the
+ * deadline are only recorded, as after_window_arrival.
  *
  * Log format: FORMAT below, in summary.json and in the first event
  * (run_start). The analyser uses it to tell these logs from older ones.
@@ -47,7 +50,7 @@ import {
   reconcileWithdrawals,
   type RawBsBlock,
 } from "../../packages/qms-data/src/index.ts";
-import { ArrivalTracker, checkRewardsPage, classify, expectedRates, parseDrainSeconds, parseMinutes, realClock, startLoop, type Observation, type Observer } from "./lib/observe.ts";
+import { ArrivalTracker, checkRewardsPage, classify, endWindow, expectedRates, parseDrainSeconds, parseMinutes, realClock, startLoop, type Observation, type Observer } from "./lib/observe.ts";
 
 const FORMAT = "qms-live-check/probe@3";
 
@@ -218,6 +221,7 @@ const tracker = new ArrivalTracker(observer, { maxConcurrent: MAX_CONCURRENT, ma
 const offer = (height: number, source: "push" | "poll") => {
   const r = tracker.offer(height, source);
   if (r === "dropped") event("c4_dropped", { height, source, reason: "queue full", inFlight: tracker.inFlightCount, queued: tracker.queuedCount });
+  if (r === "closed") event("after_window_arrival", { height, source });
 };
 
 // ---------------------------------------------------------------- 7. rewards and N+1 withdrawals
@@ -276,6 +280,8 @@ const sock = !cfg.blockscoutSocketUrl
   ? (event("c3_socket_status", { status: "disabled (no socket URL)" }), { close() {} })
   : connectBlockSocket(cfg, {
       onNewBlock: (b) => {
+        // A frame can still arrive while the socket closes: after the window, it is not part of check 3 or 4.
+        if (tracker.isClosed) return offer(b.height, "push");
         pushFrames++;
         event("c3_push", { height: b.height, hash: b.hash });
         offer(b.height, "push");
@@ -337,15 +343,23 @@ const finLoop = startLoop(
 
 
 await realClock.sleep(WINDOW_START + WINDOW_MS - Date.now());
-const WINDOW_END = Date.now();
-event("window_end", { minutes: MINUTES, measuredMs: WINDOW_END - WINDOW_START, inFlight: tracker.inFlightCount, queued: tracker.queuedCount });
-
-// Stop accepting arrivals and stop polling; let outstanding observations finish their scheduled
-// checks (up to DRAIN_MS), then stop the rest. Hard-bounded: returns within DRAIN_MS + ABORT_GRACE_MS.
-const loopStop = await finLoop.stop(LOOP_STOP_MS);
+let WINDOW_END = 0;
+// Intake closes first, so nothing that arrives from here on enters the measurement. Then the sources
+// stop, and observations already accepted finish their scheduled checks (up to DRAIN_MS) or are stopped.
+// Hard-bounded: LOOP_STOP_MS for polling, then DRAIN_MS + ABORT_GRACE_MS.
+const { loopStop, drain } = await endWindow({
+  tracker,
+  closePushSource: () => sock.close(),
+  loop: finLoop,
+  loopStopMs: LOOP_STOP_MS,
+  drainMs: DRAIN_MS,
+  abortGraceMs: ABORT_GRACE_MS,
+  onWindowEnd: (at) => {
+    WINDOW_END = Date.now();
+    event("window_end", { minutes: MINUTES, measuredMs: WINDOW_END - WINDOW_START, ...at });
+  },
+});
 if (loopStop.timedOut) event("error", { label: "finality loop", error: `cycle still running ${LOOP_STOP_MS / 1000} s after stop; abandoned` });
-sock.close();
-const drain = await tracker.drain(DRAIN_MS, { abortGraceMs: ABORT_GRACE_MS });
 event("drain", { ...drain, graceMs: DRAIN_MS, abortGraceMs: ABORT_GRACE_MS });
 
 const outcomes = tracker.outcomes();
@@ -361,7 +375,7 @@ const bySource = (src: "push" | "poll") => ({
 summary.window = { requestedMs: WINDOW_MS, startedAt: new Date(WINDOW_START).toISOString(), endedAt: new Date(WINDOW_END).toISOString(), measuredMs: WINDOW_END - WINDOW_START };
 summary.c3 = {
   socket: socketLog,
-  /** WebSocket new_block frames received (including repeats of a height). */
+  /** WebSocket new_block frames received during the window (including repeats of a height). */
   frames: pushFrames,
   push: bySource("push"),
   poll: bySource("poll"),
@@ -380,6 +394,6 @@ summary.budget = {
 };
 summary.endedAt = iso();
 writeFileSync(join(OUT, "summary.json"), JSON.stringify(summary, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2));
-event("probe_end", { format: FORMAT, outcomes, droppedQueueFull: st.droppedQueueFull.length, droppedAtClose: st.droppedAtClose.length, abandoned: st.abandoned });
+event("probe_end", { format: FORMAT, outcomes, droppedQueueFull: st.droppedQueueFull.length, droppedAtClose: st.droppedAtClose.length, abandoned: st.abandoned, afterWindow: st.afterClose });
 console.log(`\nwrote ${OUT}`);
 process.exit(0);

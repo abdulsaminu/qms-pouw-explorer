@@ -24,6 +24,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { browserDoneProblems, isQmsHost, isQmsUrl } from "./lib/browser.mjs";
 import { isFatal, readJsonl } from "./lib/jsonl.mjs";
 
 const range = (a) => (a.length ? `min ${Math.min(...a)}, max ${Math.max(...a)}` : "no samples");
@@ -41,9 +42,6 @@ const host = (u) => {
     return "(unparseable URL)";
   }
 };
-const QMS_HOSTS = /rpc\.testnet\.qms\.finance|testnet\.qmsscan\.io/;
-/** The local stand-in plays the part of the QMS hosts in a SYNTHETIC run. */
-const STANDIN_HOST = /^127\.0\.0\.1:8599$/;
 
 /** @param {string} dir */
 export function analyse(dir) {
@@ -147,28 +145,46 @@ export function analyse(dir) {
     if (short > 2_000) coverageGaps.push(`observation window ${(probe.window.measuredMs / 1000).toFixed(1)} s, ${(short / 1000).toFixed(1)} s shorter than requested`);
   } else if (declared) coverageGaps.push("observation window not recorded");
   else if (looksV2) coverageGaps.push("observation window length not verifiable (probe@2 measured it from the start of the run, including start-up reads)");
-  if (probe?.c7Sample && probe.c7Sample.ok === false) coverageGaps.push(`rewards sample not from the intended heights: ${probe.c7Sample.problems.join("; ")}`);
+  // The deadline must hold: an observation accepted after the window closed would inflate checks 3 and 4.
+  // (523a376 closed intake only after polling had stopped, so its logs can contain some.)
+  const windowEndMs = Date.parse(probe?.window?.endedAt);
+  const late = (Array.isArray(probe?.c4?.observations) ? probe.c4.observations : []).filter((o) => o.seenAt > windowEndMs);
+  if (late.length) coverageGaps.push(`${late.length} observation(s) of blocks that arrived after the window closed are mixed into the results`);
+  // Rewards sample. The current format always records the page it used, so a missing record is a gap too.
+  const sample = probe?.c7Sample;
+  const samplePageProblems = !sample
+    ? []
+    : [
+        ...(Array.isArray(sample.problems) ? sample.problems : []),
+        // Checked here as well: 523a376 only noted a page that started below finalized.
+        ...(sample.ok === true && !(Number.isInteger(sample.finalized) && sample.top === sample.finalized) ? [`page starts at ${sample.top ?? "an unknown height"}, not at finalized ${sample.finalized ?? "(not recorded)"}`] : []),
+      ];
+  const sampleOk = sample?.ok === true && !samplePageProblems.length;
+  if (sample && !sampleOk) coverageGaps.push(`rewards sample not from the intended heights: ${samplePageProblems.join("; ") || "no result recorded"}`);
+  else if (!sample && declared && probe) coverageGaps.push("rewards sample missing: no page check (c7Sample) recorded");
   if (coverageGaps.length) incomplete.push(`measurement coverage incomplete: ${coverageGaps.join("; ")}`);
 
   // ------------------------------------------------------------ browser: completion and assertions
-  const browserRan = logs.browserEvents.exists || logs.browserRequests.exists;
   const donePath = join(dir, "browser-done.json");
+  const browserRan = logs.browserEvents.exists || logs.browserRequests.exists || existsSync(donePath);
   let browserDone = null;
+  let doneParsed = false;
   if (existsSync(donePath)) {
     try {
       browserDone = JSON.parse(readFileSync(donePath, "utf8"));
+      doneParsed = true;
     } catch (e) {
       problems.push({ file: "browser-done.json", line: 0, kind: "malformed", message: `not valid JSON: ${e instanceof Error ? e.message : String(e)}`, snippet: "" });
       incomplete.push("browser-done.json is unreadable");
     }
   }
-  const browserEnded = browserDone != null;
   if (browserRan && !existsSync(donePath)) incomplete.push("browser run was interrupted: no browser-done.json");
   const synthetic = /SYNTHETIC/.test(String(bevt.find((e) => e.kind === "run")?.data ?? ""));
-  const isQmsHost = (h) => QMS_HOSTS.test(h) || (synthetic && STANDIN_HOST.test(h));
-  const browserFormat = browserDone?.format ?? bevt.find((e) => e.kind === "run")?.format ?? null;
+  const runFormat = bevt.find((e) => e.kind === "run")?.format ?? null;
+  const browserFormat = runFormat ?? browserDone?.format ?? null;
   const asserts = bevt.filter((e) => e.kind === "multitab_assert" || e.kind === "check8_assert");
   const failedAsserts = asserts.filter((e) => e.pass === false);
+  let browserEnded = browserDone !== null && typeof browserDone === "object" && !Array.isArray(browserDone) && typeof browserDone.endedAt === "string";
   if (failedAsserts.length)
     failures.push(`${failedAsserts.length} browser assertion${failedAsserts.length === 1 ? "" : "s"} failed (${[...new Set(failedAsserts.map((a) => (a.kind === "check8_assert" ? "check 8" : "multi-tab")))].join(", ")})`);
   if (browserRan && browserFormat) {
@@ -178,9 +194,17 @@ export function analyse(dir) {
       ["check8_assert", "check 8"],
     ])
       if (!bevt.some((e) => e.kind === kind)) incomplete.push(`browser: no ${label} assertions recorded`);
-    if (browserDone && Array.isArray(browserDone.assertions) && browserDone.assertions.some((a) => a.pass === false) !== failedAsserts.length > 0)
-      incomplete.push("browser: browser-done.json and browser-events.jsonl disagree on assertion results");
-  }
+    // The completion file must be well formed and agree with the event log on every assertion.
+    if (doneParsed) {
+      const recorded = asserts.map((e) => ({ group: e.kind === "check8_assert" ? "check8" : "multitab", name: e.name, pass: e.pass }));
+      const doneProblems = browserDoneProblems(browserDone, browserFormat, recorded, synthetic);
+      if (runFormat == null) doneProblems.unshift("browser-events.jsonl has no run event with a format");
+      browserEnded = !doneProblems.length;
+      if (doneProblems.length) incomplete.push(`browser: completion not verified: ${doneProblems.join("; ")}`);
+      const failedInDone = Array.isArray(browserDone?.assertions) ? browserDone.assertions.filter((a) => a?.pass === false).length : 0;
+      if (failedInDone && !failedAsserts.length) failures.push(`${failedInDone} browser assertion${failedInDone === 1 ? "" : "s"} failed according to browser-done.json`);
+    }
+  } else if (browserRan && doneParsed && !browserEnded) incomplete.push("browser: browser-done.json has no end time, so completion cannot be verified");
 
   const status = failures.length ? "failed" : incomplete.length ? "incomplete" : legacyProbe ? "unconfirmed" : "complete";
 
@@ -201,7 +225,7 @@ export function analyse(dir) {
     p(`- Probe run: ${probeEnded ? "ended normally (end markers present)" : legacyProbe ? "end not verifiable (older format)" : "**did not end normally, or its end cannot be verified**"}`);
     p(`- Measurement coverage: ${legacyProbe ? "not verifiable (older format)" : coverageGaps.length ? `**incomplete**: ${coverageGaps.join("; ")}` : "complete: every block in the window was observed to a result"}`);
   }
-  if (browserRan) p(`- Browser run: ${browserEnded ? "ended normally" : "**interrupted**"}; format ${browserFormat ?? "older (unlabelled)"}; assertions ${asserts.length - failedAsserts.length} passed, ${failedAsserts.length} failed`);
+  if (browserRan) p(`- Browser run: ${browserEnded ? "ended normally" : "**interrupted, or its end cannot be verified**"}; format ${browserFormat ?? "older (unlabelled)"}; assertions ${asserts.length - failedAsserts.length} passed, ${failedAsserts.length} failed`);
   p();
   p("## Log integrity");
   for (const l of Object.values(logs)) if (l.exists) p(`- ${l.file}: ${l.lines} lines, ${l.records.length} records, ${l.problems.length} problem${l.problems.length === 1 ? "" : "s"}`);
@@ -261,7 +285,7 @@ export function analyse(dir) {
     p(`- Not enriched after all scheduled checks: ${counts.not_enriched}`);
     p(`- Observation incomplete or interrupted: ${counts.incomplete}${counts.unknown ? `; outcome not recorded (older log format): ${counts.unknown}` : ""}`);
     p(`- Dropped, queue full: ${droppedFull.length}; queued but not started at the deadline: ${st?.droppedAtClose?.length ?? "n/a"}; abandoned at the drain limit: ${st?.abandoned ?? "n/a"}`);
-    p(`- Arrivals after the window closed (outside the window, not a coverage gap): ${st?.afterClose ?? "n/a"}`);
+    p(`- Arrivals after the window closed (outside the window, not a coverage gap): ${st?.afterClose ?? "n/a"}${Array.isArray(st?.afterCloseArrivals) && st.afterCloseArrivals.length ? ` (${st.afterCloseArrivals.map((a) => `${a.height} ${a.source}`).join(", ")})` : ""}`);
     if (windowEnd && !drain) p(`- **Run ended during the drain**: ${windowEnd.inFlight} observation(s) were in progress and have no result.`);
     if (drain) p(`- Drain: waited ${(drain.waitedMs / 1000).toFixed(1)} s of ${(drain.graceMs / 1000).toFixed(0)} s${drain.timedOut ? `; time limit reached, remaining observations stopped and recorded as incomplete${drain.abandoned ? ` (${drain.abandoned} did not stop and were abandoned)` : ""}` : ""}`);
     const en = c4.filter((e) => outcomeOf(e) === "enriched").map((e) => num(e.enrichedWithinS)).filter(Number.isFinite);
@@ -288,8 +312,8 @@ export function analyse(dir) {
     const c7 = probe?.c7 ?? [];
     const cs = probe?.c7Sample;
     if (cs) {
-      p(`Sample page: ${cs.requestUrl ?? "(URL not recorded)"} → heights ${cs.top ?? "—"} to ${cs.bottom ?? "—"} (${cs.count} blocks); finalized ${cs.finalized}; ${cs.ok ? "intended range (all at or below finalized, newest first)" : `**not the intended range**: ${cs.problems.join("; ")}`}${cs.notes?.length ? `; notes: ${cs.notes.join("; ")}` : ""}`);
-    } else if (probe) p("Sample page: not checked (older log format).");
+      p(`Sample page: ${cs.requestUrl ?? "(URL not recorded)"} → heights ${cs.top ?? "—"} to ${cs.bottom ?? "—"} (${cs.count} blocks); finalized ${cs.finalized}; ${sampleOk ? "intended range (starts at finalized, newest first)" : `**not the intended range**: ${samplePageProblems.join("; ") || "no result recorded"}`}${cs.notes?.length ? `; notes: ${cs.notes.join("; ")}` : ""}`);
+    } else if (probe) p(declared ? "Sample page: **missing**, no page check recorded." : "Sample page: not checked (older log format).");
     if (!probe) p(`No summary.json: ${pevt.find((e) => e.kind === "c7_rewards") ? "the sample ran (see events.jsonl), but per-block rows are only in summary.json" : "the sample did not complete"}.`);
     p(`Blocks: ${c7.length}; reconciliation match ${c7.filter((r) => r.reconciliation === "match").length}, differs ${c7.filter((r) => r.reconciliation === "differs").length}, n/a ${c7.filter((r) => r.reconciliation === "not_available").length}`);
     if (c7.length) {
@@ -321,7 +345,7 @@ export function analyse(dir) {
 
   // ------------------------------------------------------------ browser
   if (browserRan) {
-    const partial = browserEnded ? "" : " (partial: run interrupted)";
+    const partial = browserEnded ? "" : " (partial: run interrupted or not verified)";
     p();
     p(`## Browser run: requests by host and tab${partial}`);
     const steadyFrom = bevt.find((e) => e.kind === "steady_state_start")?.t;
@@ -338,7 +362,7 @@ export function analyse(dir) {
       p(`Steady state, one tab, ${mins.toFixed(1)} min (${steadyFrom} → ${steadyTo}):`);
       const by = {};
       for (const r of win) {
-        const key = r.host.includes("rpc") ? `RPC ${r.rpcMethod ?? ""}` : r.host.includes("qmsscan") ? `Blockscout ${r.path.split("?")[0].replace(/\/\d+/g, "/{n}")}` : `own origin ${r.path.split("?")[0].replace(/\/\d+/g, "/{n}").slice(0, 60)}`;
+        const key = r.host === "rpc.testnet.qms.finance" ? `RPC ${r.rpcMethod ?? ""}` : r.host === "testnet.qmsscan.io" ? `Blockscout ${r.path.split("?")[0].replace(/\/\d+/g, "/{n}")}` : `own origin ${r.path.split("?")[0].replace(/\/\d+/g, "/{n}").slice(0, 60)}`;
         by[key] = (by[key] ?? 0) + 1;
       }
       for (const [k, n] of Object.entries(by).sort((x, y) => y[1] - x[1])) p(`- ${k}: ${n} (${(n / mins).toFixed(1)}/min)`);
@@ -347,11 +371,21 @@ export function analyse(dir) {
     p();
     p("Traffic to QMS hosts by tab (HTTP requests and WebSocket connections counted separately):");
     p();
-    p("| tab | HTTP requests to QMS | WebSocket connections opened to QMS | WebSocket frames received |");
+    p("| tab | HTTP requests to QMS | WebSocket connections opened to QMS | WebSocket frames received from QMS |");
     p("|---|---|---|---|");
     const tabs = [...new Set([...breq.map((r) => r.tab), ...bevt.filter((e) => e.tab).map((e) => e.tab)])].filter(Boolean).sort();
-    for (const t of tabs)
-      p(`| ${t} | ${breq.filter((r) => r.tab === t && isQmsHost(r.host)).length} | ${bevt.filter((e) => e.kind === "websocket_open" && e.tab === t && e.qms !== false).length} | ${bevt.filter((e) => e.kind === "websocket_close" && e.tab === t).reduce((a, e) => a + (e.frames ?? 0), 0)} |`);
+    // Sockets are classified by URL, connections and frames alike. Close events in older logs
+    // carry no URL: their frames count only if every socket the tab opened was to QMS, otherwise they are unknown.
+    const qmsSocket = (e) => isQmsUrl(e.url, synthetic);
+    for (const t of tabs) {
+      const opened = bevt.filter((e) => e.kind === "websocket_open" && e.tab === t);
+      const closed = bevt.filter((e) => e.kind === "websocket_close" && e.tab === t);
+      const legacyAll = opened.every(qmsSocket);
+      const legacyNone = !opened.some(qmsSocket);
+      const unknown = closed.some((e) => e.url == null && (e.frames ?? 0) > 0) && !legacyAll && !legacyNone;
+      const frames = closed.filter((e) => (e.url == null ? legacyAll : qmsSocket(e))).reduce((a, e) => a + (e.frames ?? 0), 0);
+      p(`| ${t} | ${breq.filter((r) => r.tab === t && isQmsHost(r.host, synthetic)).length} | ${opened.filter(qmsSocket).length} | ${unknown ? "not separable (older log)" : frames} |`);
+    }
 
     const table = (rows) => {
       p("| assertion | result | detail |");

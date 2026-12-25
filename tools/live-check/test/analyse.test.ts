@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseJsonl } from "../lib/jsonl.mjs";
 import { analyse } from "../analyse.mjs";
+import { expectedAssertions, isQmsHost, isQmsUrl } from "../lib/browser.mjs";
 
 const line = (o: object) => JSON.stringify(o) + "\n";
 const jsonl = (rows: object[]) => rows.map(line).join("");
@@ -251,40 +252,188 @@ describe("analyse(): completion markers and older formats", () => {
   });
 });
 
-describe("analyse(): browser run", () => {
-  const browser = (rows: object[], done: object | null, reqs: object[] = []) => ({
-    "browser-events.jsonl": jsonl([{ t: "0", kind: "run", format: "qms-live-check/browser@2", data: "SYNTHETIC" }, ...rows]),
-    "browser-requests.jsonl": jsonl(reqs),
-    ...(done ? { "browser-done.json": JSON.stringify({ format: "qms-live-check/browser@2", ...done }) } : {}),
+describe("third review: deadline and rewards evidence", () => {
+  it("after-window arrivals are listed with their source and leave the run complete", () => {
+    const r = run(
+      probeRun(({ summary }) => {
+        summary.c4.stats.afterClose = 2;
+        summary.c4.stats.afterCloseArrivals = [{ height: 102, at: 1, source: "push" }, { height: 103, at: 2, source: "poll" }];
+      }),
+    );
+    expect(r.status).toBe("complete");
+    expect(r.markdown).toMatch(/not a coverage gap\): 2 \(102 push, 103 poll\)/);
   });
-  const mt = (name: string, pass: boolean, detail = "") => ({ t: "1", kind: "multitab_assert", name, pass, detail });
-  const c8 = (name: string, pass: boolean, detail = "") => ({ t: "2", kind: "check8_assert", name, pass, detail });
+  it("an observation of a block that arrived after window_end (as 523a376 could record): incomplete", () => {
+    const end = Date.parse("2026-12-24T10:03:20Z");
+    const at = (seenAt: number) => run(probeRun(({ summary }) => (summary.c4.observations = [{ height: 100, seenAt: end - 60_000 }, { height: 102, seenAt }])));
+    expect(at(end).status).toBe("complete");
+    const r = at(end + 1);
+    expect(r.status).toBe("incomplete");
+    expect(r.reasons.join()).toMatch(/1 observation\(s\) of blocks that arrived after the window closed/);
+  });
+  it("all end markers present but no rewards sample: ended normally, never complete", () => {
+    const r = run(
+      probeRun((x) => {
+        delete x.summary.c7Sample;
+        x.ev = x.ev.filter((e) => e.kind !== "c7_sample");
+      }),
+    );
+    expect(r.runEnded.probe).toBe(true);
+    expect(r.coverage).toBe("incomplete");
+    expect(r.status).toBe("incomplete");
+    expect(r.reasons.join()).toMatch(/rewards sample missing/);
+    expect(r.markdown).toMatch(/Sample page: \*\*missing\*\*/);
+  });
+  it("a sample with no result, or a page below finalized that an older probe marked ok: incomplete", () => {
+    expect(run(probeRun(({ summary }) => (summary.c7Sample = {}))).status).toBe("incomplete");
+    const r = run(probeRun(({ summary }) => (summary.c7Sample = { ...summary.c7Sample, top: 99, notes: ["page starts at 99, 1 below finalized 100"] })));
+    expect(r.status).toBe("incomplete");
+    expect(r.markdown).toMatch(/\*\*not the intended range\*\*: page starts at 99, not at finalized 100/);
+  });
+});
 
-  it("a failed check 8 assertion: status failed, shown in the check 8 table", () => {
-    const rows = [mt("exactly one leader", true), c8("RPC becomes unavailable after fault injection", false, "not marked unavailable within 45 s"), { t: "3", kind: "fault_on", target: "RPC", simulated: true }];
-    const r = run(browser(rows, { assertions: [{ pass: true }, { pass: false }] }));
+describe("analyse(): browser run", () => {
+  const FORMAT_B = "qms-live-check/browser@2";
+  type A = { group: string; name: string; pass: boolean; detail?: string };
+  const SYN = "SYNTHETIC (local stand-in)";
+  const LIVE = "LIVE (QMS Testnet 2)";
+  /** The full set of results a run must contain, all passing unless named in `fail`. */
+  const results = (synthetic = true, fail: string[] = []): A[] => expectedAssertions(synthetic).map((a) => ({ ...a, pass: !fail.includes(a.name), detail: "" }));
+  const events = (as: A[]) => as.map((a) => ({ t: "1", kind: a.group === "check8" ? "check8_assert" : "multitab_assert", name: a.name, pass: a.pass, detail: a.detail }));
+  const doneFile = (assertions: unknown) => ({ format: FORMAT_B, endedAt: "2026-12-24T10:10:00Z", assertions });
+  function browser(o: { recorded?: A[]; done?: unknown; rows?: object[]; reqs?: object[]; data?: string } = {}) {
+    const recorded = o.recorded ?? results();
+    const done = "done" in o ? o.done : doneFile(recorded);
+    return {
+      "browser-events.jsonl": jsonl([{ t: "0", kind: "run", format: FORMAT_B, data: o.data ?? SYN }, ...events(recorded), ...(o.rows ?? [])]),
+      "browser-requests.jsonl": jsonl(o.reqs ?? []),
+      ...(done === undefined ? {} : { "browser-done.json": JSON.stringify(done) }),
+    };
+  }
+  const RPC_DOWN = "RPC shown unavailable after fault injection (45 s)";
+  const LEADER = "exactly one leader among the two visible tabs";
+  const FOLLOWER_WS = "follower opens no WebSocket to QMS hosts and holds none (30 s)";
+
+  it("matching results in both files, every expected assertion present: complete", () => {
+    const r = run(browser());
+    expect(r.reasons).toEqual([]);
+    expect(r.status).toBe("complete");
+    expect(r.runEnded.browser).toBe(true);
+    // Order does not matter.
+    expect(run(browser({ done: doneFile(results().reverse()) })).status).toBe("complete");
+  });
+  it("a live run must also contain the leader's WebSocket assertion", () => {
+    expect(run(browser({ recorded: results(false), data: LIVE })).status).toBe("complete");
+    const r = run(browser({ recorded: results(true), data: LIVE }));
+    expect(r.status).toBe("incomplete");
+    expect(r.reasons.join()).toMatch(/expected assertion "multitab: leader holds the QMS WebSocket" was not recorded/);
+  });
+  it("a failed check 8 assertion: status failed, shown in the check 8 table; the run itself ended", () => {
+    const recorded = results(true, [RPC_DOWN]).map((a) => (a.pass ? a : { ...a, detail: "not shown within 45 s" }));
+    const r = run(browser({ recorded }));
     expect(r.status).toBe("failed");
+    expect(r.runEnded.browser).toBe(true);
     expect(r.reasons.join()).toMatch(/1 browser assertion failed \(check 8\)/);
-    expect(r.markdown).toMatch(/Status: FAILED/);
-    expect(r.markdown).toMatch(/\| RPC becomes unavailable after fault injection \| \*\*FAIL\*\* \| not marked unavailable within 45 s \|/);
+    expect(r.markdown).toMatch(/\| RPC shown unavailable after fault injection \(45 s\) \| \*\*FAIL\*\* \| not shown within 45 s \|/);
     expect(r.markdown).toMatch(/not upstream outages and not a real QMS network reset/);
   });
+  it("completion file without usable assertion results: the run did not end normally", () => {
+    const { assertions: _, ...noArray } = doneFile([]);
+    for (const [done, why] of [
+      [noArray, /no assertion results/],
+      [doneFile([]), /no assertion results/],
+      [doneFile("all passed"), /no assertion results/],
+      [doneFile([{ pass: true }]), /1 malformed assertion result/],
+      [doneFile(results().map((a) => ({ ...a, pass: "yes" }))), /17 malformed assertion result/],
+      [{ ...doneFile(results()), endedAt: undefined }, /no valid endedAt/],
+      [{ ...doneFile(results()), format: undefined }, /has format none/],
+      [{ ...doneFile(results()), format: "qms-live-check/browser@1" }, /has format qms-live-check\/browser@1/],
+      [{}, /no assertion results/],
+      [[], /is not an object/],
+      [null, /is not an object/],
+    ] as [unknown, RegExp][]) {
+      const r = run(browser({ done }));
+      expect(r.status, String(why)).toBe("incomplete");
+      expect(r.runEnded.browser, String(why)).toBe(false);
+      expect(r.reasons.join()).toMatch(why);
+      expect(r.markdown).toMatch(/Browser run: \*\*interrupted, or its end cannot be verified\*\*/);
+    }
+  });
+  it("mismatched results: a different result, one missing from either file, or a duplicate", () => {
+    const all = results();
+    const without = all.filter((a) => a.name !== LEADER);
+    const cases: [A[], A[], RegExp][] = [
+      // The same number of failures in both files, but different assertions: the old any-failure check missed this.
+      [results(true, [LEADER]), results(true, [RPC_DOWN]), /"multitab: exactly one leader[^"]*" passed in browser-done\.json but failed in browser-events\.jsonl/],
+      [all, without, /in browser-events\.jsonl but not in browser-done\.json/],
+      [without, all, /in browser-done\.json but not in browser-events\.jsonl/],
+      [all, [...all, all[0]!], /recorded more than once in browser-done\.json/],
+    ];
+    for (const [recorded, done, why] of cases) {
+      const r = run(browser({ recorded, done: doneFile(done) }));
+      expect(r.status).not.toBe("complete");
+      expect(r.runEnded.browser).toBe(false);
+      expect(r.reasons.join()).toMatch(why);
+    }
+  });
+  it("a failure recorded only in browser-done.json still fails the run", () => {
+    expect(run(browser({ done: doneFile(results(true, [LEADER])) })).status).toBe("failed");
+  });
+  it("an expected assertion missing from both files: incomplete, although the files agree", () => {
+    const r = run(browser({ recorded: results().filter((a) => a.name === LEADER || a.name === RPC_DOWN) }));
+    expect(r.status).toBe("incomplete");
+    expect(r.reasons.join()).toMatch(/expected assertion "multitab: leader keeps polling QMS \(30 s\)" was not recorded/);
+  });
   it("a current-format run with no check 8 assertions recorded: incomplete", () => {
-    const r = run(browser([mt("exactly one leader", true)], { assertions: [{ pass: true }] }));
+    const r = run(browser({ recorded: results().filter((a) => a.group === "multitab") }));
     expect(r.status).toBe("incomplete");
     expect(r.reasons.join()).toMatch(/no check 8 assertions recorded/);
   });
+  it("a completion file without its event log: incomplete", () => {
+    const r = run({ "browser-done.json": JSON.stringify(doneFile(results())) });
+    expect(r.status).toBe("incomplete");
+    expect(r.runEnded.browser).toBe(false);
+  });
   it("failed multi-tab assertions and a missing end marker: failed, and the interruption is reported", () => {
-    const r = run(browser([mt("exactly one leader", true), mt("follower opens no WebSocket to QMS hosts (30 s)", false, "B opened 1")], null));
+    const recorded = results(true, [FOLLOWER_WS]).map((a) => (a.pass ? a : { ...a, detail: "B opened 1" }));
+    const r = run(browser({ recorded, done: undefined }));
     expect(r.status).toBe("failed");
     expect(r.reasons.join("; ")).toMatch(/browser run was interrupted/);
-    expect(r.markdown).toMatch(/\| follower opens no WebSocket to QMS hosts \(30 s\) \| \*\*FAIL\*\* \| B opened 1 \|/);
+    expect(r.markdown).toMatch(/\*\*FAIL\*\* \| B opened 1 \|/);
   });
-  it("reports HTTP requests and WebSocket connections per tab separately", () => {
-    const rows = [mt("x", true), c8("y", true), { t: "4", kind: "websocket_open", tab: "B", url: "wss://testnet.qmsscan.io/socket/v2/websocket", qms: true }, { t: "5", kind: "websocket_close", tab: "B", frames: 4 }];
-    const r = run(browser(rows, { assertions: [] }, [{ t: "1", tab: "A", host: "testnet.qmsscan.io", path: "/api/v2/stats", status: 200 }]));
-    expect(r.markdown).toMatch(/\| A \| 1 \| 0 \| 0 \|/);
-    expect(r.markdown).toMatch(/\| B \| 0 \| 1 \| 4 \|/);
+
+  const QMS_WS = "wss://testnet.qmsscan.io/socket/v2/websocket";
+  const ws = (tab: string, url: string, frames: number, closeUrl = true) => [
+    { t: "4", kind: "websocket_open", tab, url, qms: true }, // the flag is not trusted: the URL decides
+    { t: "5", kind: "websocket_close", tab, frames, ...(closeUrl ? { url } : {}) },
+  ];
+  it("counts HTTP requests, WebSocket connections and frames of QMS hosts only, per tab", () => {
+    const rows = [
+      ...ws("A", QMS_WS, 4),
+      ...ws("A", "ws://127.0.0.1:3100/_next/webpack-hmr", 90),
+      // Hosts that contain a QMS host name, or mention one elsewhere in the URL.
+      ...ws("A", "wss://testnet.qmsscan.io.example.com/socket", 100),
+      ...ws("A", "wss://nottestnet.qmsscan.io/socket", 100),
+      ...ws("A", "wss://example.com/?u=testnet.qmsscan.io", 100),
+      ...ws("B", "wss://example.com/socket", 7),
+    ];
+    const reqs = ["testnet.qmsscan.io", "rpc.testnet.qms.finance", "testnet.qmsscan.io.example.com", "xrpc.testnet.qms.finance", "127.0.0.1:8599"].map((host) => ({ t: "1", tab: "A", host, path: "/", status: 200 }));
+    const r = run(browser({ recorded: results(false), data: LIVE, rows, reqs }));
+    expect(r.markdown).toMatch(/\| A \| 2 \| 1 \| 4 \|/);
+    expect(r.markdown).toMatch(/\| B \| 0 \| 0 \| 0 \|/);
+  });
+  it("older logs without a URL on close: frames count if all the tab's sockets were QMS, and are unknown if mixed", () => {
+    const rows = [...ws("A", QMS_WS, 4, false), ...ws("B", QMS_WS, 4, false), ...ws("B", "wss://example.com/s", 9, false), ...ws("C", "wss://example.com/s", 9, false)];
+    const r = run(browser({ rows }));
+    expect(r.markdown).toMatch(/\| A \| 0 \| 1 \| 4 \|/);
+    expect(r.markdown).toMatch(/\| B \| 0 \| 1 \| not separable \(older log\) \|/);
+    expect(r.markdown).toMatch(/\| C \| 0 \| 0 \| 0 \|/);
+  });
+  it("the stand-in counts as QMS in a SYNTHETIC run only", () => {
+    expect(isQmsHost("127.0.0.1:8599", true)).toBe(true);
+    expect(isQmsHost("127.0.0.1:8599", false)).toBe(false);
+    expect(isQmsHost("127.0.0.1:85990", true)).toBe(false);
+    expect(isQmsUrl("not a url", true)).toBe(false);
   });
   it("an empty directory is not a complete run", () => {
     const r = run({});

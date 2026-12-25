@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ArrivalTracker, checkRewardsPage, classify, expectedRates, parseDrainSeconds, parseMinutes, startLoop, type Clock, type Observation, type Observer } from "../lib/observe.ts";
+import { ArrivalTracker, checkRewardsPage, classify, endWindow, expectedRates, parseDrainSeconds, parseMinutes, startLoop, type Clock, type Observation, type Observer } from "../lib/observe.ts";
+import { QMS_TESTNET_2, connectBlockSocket, type SocketLike } from "../../../packages/qms-data/src/index.ts";
 
 /** Deterministic clock: time only moves when the test advances it. */
 class FakeClock implements Clock {
@@ -361,9 +362,122 @@ describe("7. rewards sample page check", () => {
     expect(checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: [90, 91, 92] }).ok).toBe(false);
     expect(checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: [] }).problems).toContain("page is empty");
   });
-  it("notes, without failing, a page that starts a little below finalized or has a hole", () => {
-    const r = checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: [99, 98, 96, 95] });
-    expect(r.ok).toBe(true);
-    expect(r.notes).toEqual(["page starts at 99, 1 below finalized 100", "heights have gaps"]);
+  it("fails a page that starts below finalized, even by one block", () => {
+    for (const top of [99, 40]) {
+      const r = checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: range(top, 10) });
+      expect(r.ok).toBe(false);
+      expect(r.problems).toEqual([`page starts at ${top}, ${100 - top} below finalized 100`]);
+    }
+  });
+  it("notes, without failing, a hole further down a page that starts at finalized", () => {
+    const r = checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: [100, 99, 97, 96] });
+    expect(r).toMatchObject({ ok: true, problems: [], notes: ["heights have gaps"] });
+  });
+});
+
+describe("third review 1. intake closes at the deadline", () => {
+  const LIMITS = { loopStopMs: 20_000, drainMs: 105_000, abortGraceMs: 5_000 };
+  const idleLoop = (clock: Clock) => startLoop(async () => {}, 10_000, { clock });
+
+  it("a push arrival while the polling loop is still stopping is excluded; accepted observations still drain", async () => {
+    const clock = new FakeClock();
+    const t = new ArrivalTracker(makeObserver(clock, () => 40), { maxConcurrent: 12, maxQueued: 24, clock });
+    // A polling cycle that ignores its stop signal, so stopping the loop takes the full 20 s.
+    const loop = startLoop(() => new Promise<void>(() => {}), 10_000, { clock, runImmediately: true });
+    t.offer(100, "push");
+    await clock.advance(10_000); // deadline
+    const before = structuredClone(t.stats);
+    const ended = endWindow({ tracker: t, closePushSource: () => {}, loop, ...LIMITS, onWindowEnd: () => {} });
+    await clock.advance(5_000); // inside the loop's stop wait: the interval that used to stay open
+    expect(t.offer(101, "push")).toBe("closed");
+    await clock.advance(200_000);
+    const r = await ended;
+    expect(r.loopStop.timedOut).toBe(true);
+    expect(r.drain).toMatchObject({ timedOut: false, abandoned: 0 });
+    expect(t.results.map((x) => [x.height, x.outcome])).toEqual([[100, "enriched"]]);
+    expect(t.stats.afterCloseArrivals).toEqual([{ height: 101, at: 15_000, source: "push" }]);
+    // Nothing else moved, apart from block 100 completing.
+    expect(t.stats).toEqual({ ...before, completed: 1, afterClose: 1, afterCloseArrivals: t.stats.afterCloseArrivals });
+  });
+
+  it("a polling cycle that finishes after the deadline cannot add its blocks", async () => {
+    const clock = new FakeClock();
+    const t = new ArrivalTracker(makeObserver(clock, () => 20), { maxConcurrent: 12, maxQueued: 24, clock });
+    const loop = startLoop(
+      async () => {
+        await clock.sleep(8_000); // a slow head read, in progress at the deadline and deaf to the stop signal
+        t.offer(201, "poll");
+        t.offer(202, "poll");
+      },
+      10_000,
+      { clock, runImmediately: true },
+    );
+    t.offer(200, "poll");
+    await clock.advance(3_000); // deadline
+    const ended = endWindow({ tracker: t, closePushSource: () => {}, loop, ...LIMITS, onWindowEnd: () => {} });
+    await clock.advance(200_000);
+    expect((await ended).loopStop.timedOut).toBe(false);
+    expect(t.results.map((x) => [x.height, x.source, x.outcome])).toEqual([[200, "poll", "enriched"]]);
+    expect(t.stats.offeredBySource).toEqual({ push: 0, poll: 1 });
+    expect(t.stats.afterCloseArrivals.map((x) => [x.height, x.source])).toEqual([[201, "poll"], [202, "poll"]]);
+  });
+
+  it("order: intake is closed when the deadline is reported, before either source is stopped", async () => {
+    const clock = new FakeClock();
+    const t = new ArrivalTracker(makeObserver(clock, () => 1), { maxConcurrent: 1, maxQueued: 5, clock });
+    t.offer(1, "push"); // started
+    t.offer(2, "push"); // queued
+    const log: unknown[] = [];
+    const real = idleLoop(clock);
+    const loop = {
+      ...real,
+      stop: (ms?: number) => {
+        log.push("loop.stop");
+        return real.stop(ms);
+      },
+    };
+    const ended = endWindow({
+      tracker: t,
+      loop,
+      ...LIMITS,
+      onWindowEnd: (at) => log.push(["window_end", at, t.isClosed]),
+      closePushSource: () => {
+        log.push(["close", t.offer(3, "push")]); // a frame delivered while the socket closes
+      },
+    });
+    // All of it has happened synchronously: no arrival can slip in between.
+    expect(log).toEqual([["window_end", { inFlight: 1, queued: 1 }, true], ["close", "closed"], "loop.stop"]);
+    await clock.advance(200_000);
+    await ended;
+    expect(t.stats.droppedAtClose.map((x) => x.height)).toEqual([2]);
+    expect(t.results.map((x) => x.height)).toEqual([1]);
+  });
+
+  it("with the real socket client: frames still delivered while it closes are after-window arrivals", async () => {
+    const clock = new FakeClock();
+    const t = new ArrivalTracker(makeObserver(clock, () => 20), { maxConcurrent: 12, maxQueued: 24, clock });
+    const ws: SocketLike = { readyState: 1, onopen: null, onclose: null, onerror: null, onmessage: null, send() {}, close() {} }; // no close event yet: the handshake is pending
+    const sock = connectBlockSocket(QMS_TESTNET_2, { onNewBlock: (b) => t.offer(b.height, "push"), socketFactory: () => ws });
+    const push = (height: number) => ws.onmessage!({ data: JSON.stringify([null, null, "blocks:new_block", "new_block", { block: { height } }]) });
+    push(300);
+    const ended = endWindow({ tracker: t, closePushSource: () => sock.close(), loop: idleLoop(clock), ...LIMITS, onWindowEnd: () => {} });
+    push(301);
+    await clock.advance(200_000);
+    await ended;
+    expect(t.results.map((x) => x.height)).toEqual([300]);
+    expect(t.stats.afterCloseArrivals.map((x) => x.height)).toEqual([301]);
+  });
+
+  it("closeIntake() is idempotent, and drain() after it does not count queued blocks twice", async () => {
+    const clock = new FakeClock();
+    const t = new ArrivalTracker(makeObserver(clock, () => 1), { maxConcurrent: 1, maxQueued: 5, clock });
+    t.offer(1, "push");
+    t.offer(2, "poll");
+    expect(t.closeIntake()).toEqual({ inFlight: 1, queued: 1 });
+    expect(t.closeIntake()).toEqual({ inFlight: 1, queued: 0 });
+    const drained = t.drain(10_000);
+    await clock.advance(10_000);
+    await drained;
+    expect(t.stats.droppedAtClose).toHaveLength(1);
   });
 });

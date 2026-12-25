@@ -176,8 +176,12 @@ export interface TrackerStats {
    * anything they report later is discarded.
    */
   abandoned: number;
-  /** Arrivals after close (the observation deadline). Counted, not observed. */
+  /**
+   * Arrivals offered after intake closed (the observation deadline). Outside
+   * the measurement: never observed, and in none of the counts above.
+   */
   afterClose: number;
+  afterCloseArrivals: { height: number; at: number; source: Source }[];
   maxInFlightSeen: number;
 }
 
@@ -194,6 +198,7 @@ export class ArrivalTracker {
     droppedAtClose: [],
     abandoned: 0,
     afterClose: 0,
+    afterCloseArrivals: [],
     maxInFlightSeen: 0,
   };
   private seen = new Set<number>();
@@ -229,6 +234,7 @@ export class ArrivalTracker {
   offer(height: number, source: "push" | "poll"): "started" | "queued" | "duplicate" | "dropped" | "closed" {
     if (this.closed) {
       this.stats.afterClose++;
+      this.stats.afterCloseArrivals.push({ height, at: this.clock.now(), source });
       return "closed";
     }
     if (this.seen.has(height)) {
@@ -275,9 +281,22 @@ export class ArrivalTracker {
   }
 
   /**
-   * End of the observation window. Bounded: returns within
+   * The observation deadline: from this call on, no arrival enters the
+   * measurement. Synchronous, so nothing can arrive while it runs. Arrivals
+   * still queued are recorded as dropped at close; observations in progress
+   * carry on until drain(). Repeat calls do nothing.
+   */
+  closeIntake(): { inFlight: number; queued: number } {
+    this.closed = true;
+    const queued = this.queue.splice(0);
+    for (const q of queued) this.stats.droppedAtClose.push({ height: q.height, at: q.seenAt, source: q.source });
+    return { inFlight: this.inFlight.size, queued: queued.length };
+  }
+
+  /**
+   * Waits for the observations in progress. Bounded: returns within
    * `graceMs + abortGraceMs` whatever the observers do.
-   *  1. Stop accepting arrivals; record queued ones as dropped at close.
+   *  1. Close intake, if closeIntake() has not been called already.
    *  2. Wait up to `graceMs` for observations in progress to finish their
    *     scheduled checks.
    *  3. Then signal the rest to stop, so they report themselves incomplete,
@@ -287,8 +306,7 @@ export class ArrivalTracker {
    */
   async drain(graceMs: number, opts: { abortGraceMs?: number } = {}): Promise<{ timedOut: boolean; waitedMs: number; abandoned: number }> {
     const abortGraceMs = opts.abortGraceMs ?? 5_000;
-    this.closed = true;
-    for (const q of this.queue.splice(0)) this.stats.droppedAtClose.push({ height: q.height, at: q.seenAt, source: q.source });
+    this.closeIntake();
     const t0 = this.clock.now();
     if (this.inFlight.size === 0) return { timedOut: false, waitedMs: 0, abandoned: 0 };
     const all = () => Promise.all([...this.inFlight.keys()]).then(() => false);
@@ -326,6 +344,32 @@ export class ArrivalTracker {
     for (const r of this.results) c[r.outcome]++;
     return c;
   }
+}
+
+/**
+ * Ends the observation window, in this order:
+ *  1. close the tracker's intake: the deadline. Later arrivals, from either
+ *     source, are recorded as after-window arrivals and nothing else;
+ *  2. report the deadline (`onWindowEnd`), in the same synchronous step;
+ *  3. close the push source;
+ *  4. stop the polling loop, waiting at most `loopStopMs` for its cycle;
+ *  5. drain the observations accepted before the deadline.
+ * Bounded by `loopStopMs + drainMs + abortGraceMs`.
+ */
+export async function endWindow(o: {
+  tracker: ArrivalTracker;
+  closePushSource: () => void;
+  loop: LoopHandle;
+  loopStopMs: number;
+  drainMs: number;
+  abortGraceMs: number;
+  onWindowEnd: (at: { inFlight: number; queued: number }) => void;
+}) {
+  o.onWindowEnd(o.tracker.closeIntake());
+  o.closePushSource();
+  const loopStop = await o.loop.stop(o.loopStopMs);
+  const drain = await o.tracker.drain(o.drainMs, { abortGraceMs: o.abortGraceMs });
+  return { loopStop, drain };
 }
 
 /**
@@ -376,8 +420,11 @@ export function expectedRates(p: { blocksPerMin: number; enrichChecksPerBlock: n
  * Checks the page used for the rewards sample. The probe asks Blockscout for
  * `/blocks?type=block&block_number=<finalized + 1>`, expecting the keyset
  * page that starts just below that number (heights finalized, finalized − 1, …).
- * This does not assume the semantics: it reports what came back, and the
- * probe samples only heights at or below the finalized height.
+ * This does not assume the semantics: it checks what came back.
+ *
+ * Contract (`ok`): the page is not empty, its first height is exactly the
+ * finalized height, and heights are strictly descending. So nothing on it is
+ * above finalized. A hole further down the page is noted, not failed.
  */
 export function checkRewardsPage(p: { finalized: number; requestedBlockNumber: number; pageHeights: readonly number[] }) {
   const h = p.pageHeights;
@@ -391,9 +438,9 @@ export function checkRewardsPage(p: { finalized: number; requestedBlockNumber: n
   if (!h.length) problems.push("page is empty");
   if (aboveFinalized.length) problems.push(`${aboveFinalized.length} height(s) above finalized ${p.finalized} (e.g. ${aboveFinalized[0]})`);
   if (!descending) problems.push("heights are not strictly descending");
-  // Notes: expected occasionally (Blockscout still indexing the newest finalized block, or an indexing hole).
+  if (top != null && top < p.finalized) problems.push(`page starts at ${top}, ${p.finalized - top} below finalized ${p.finalized}`);
+  // An indexing hole further down does not change which range the page covers.
   const notes: string[] = [];
-  if (top != null && top !== p.finalized && !aboveFinalized.length) notes.push(`page starts at ${top}, ${p.finalized - top} below finalized ${p.finalized}`);
   if (descending && !contiguous) notes.push("heights have gaps");
   return { requestedBlockNumber: p.requestedBlockNumber, finalized: p.finalized, top, bottom, count: h.length, descending, contiguous, aboveFinalized: aboveFinalized.length, ok: problems.length === 0, problems, notes };
 }
