@@ -4,6 +4,9 @@
  * assertions a completed run must contain.
  */
 
+/** The browser log format: in the first event (run) and in browser-done.json. */
+export const BROWSER_FORMAT = "qms-live-check/browser@2";
+
 /** Exact hosts (URL.host: lower case, with any non-default port). */
 const QMS_HOSTS = new Set(["rpc.testnet.qms.finance", "testnet.qmsscan.io"]);
 /** The local stand-in plays the part of the QMS hosts, in a SYNTHETIC run only. */
@@ -63,7 +66,8 @@ export function expectedAssertions(synthetic) {
  * Problems with a parsed browser-done.json (current format) as evidence that
  * the run ended: its structure, then its assertion results against the ones
  * recorded in browser-events.jsonl ({ group, name, pass }), one by one, then
- * both against the assertions a completed run must contain. Empty: no problems.
+ * both against the assertions a completed run must contain, no fewer and no
+ * others. Empty: no problems.
  */
 export function browserDoneProblems(done, format, recorded, synthetic) {
   if (done === null || typeof done !== "object" || Array.isArray(done)) return ["browser-done.json is not an object"];
@@ -71,7 +75,7 @@ export function browserDoneProblems(done, format, recorded, synthetic) {
   if (done.format !== format) problems.push(`browser-done.json has format ${done.format ?? "none"}, expected ${format}`);
   if (typeof done.endedAt !== "string" || Number.isNaN(Date.parse(done.endedAt))) problems.push("browser-done.json has no valid endedAt");
   if (!Array.isArray(done.assertions) || !done.assertions.length) return [...problems, "browser-done.json has no assertion results"];
-  const valid = (a) => a !== null && typeof a === "object" && (a.group === "multitab" || a.group === "check8") && typeof a.name === "string" && typeof a.pass === "boolean";
+  const valid = (a) => a !== null && typeof a === "object" && (a.group === "multitab" || a.group === "check8") && typeof a.name === "string" && a.name.trim() !== "" && typeof a.pass === "boolean";
   const bad = done.assertions.filter((a) => !valid(a)).length;
   if (bad) return [...problems, `browser-done.json has ${bad} malformed assertion result(s)`];
   const badEvents = recorded.filter((a) => !valid(a)).length;
@@ -93,6 +97,8 @@ export function browserDoneProblems(done, format, recorded, synthetic) {
     else if (inEvents.get(k) !== pass) problems.push(`"${k}" ${pass ? "passed" : "failed"} in browser-done.json but ${pass ? "failed" : "passed"} in browser-events.jsonl`);
   }
   for (const k of inEvents.keys()) if (!inDone.has(k)) problems.push(`"${k}" is in browser-events.jsonl but not in browser-done.json`);
-  for (const k of expectedAssertions(synthetic).map(key)) if (!inDone.has(k) && !inEvents.has(k)) problems.push(`expected assertion "${k}" was not recorded`);
+  const expected = new Set(expectedAssertions(synthetic).map(key));
+  for (const k of new Set([...inDone.keys(), ...inEvents.keys()])) if (!expected.has(k)) problems.push(`"${k}" is not an expected assertion`);
+  for (const k of expected) if (!inDone.has(k) && !inEvents.has(k)) problems.push(`expected assertion "${k}" was not recorded`);
   return problems;
 }

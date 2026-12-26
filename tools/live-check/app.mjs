@@ -37,7 +37,7 @@
 import { chromium } from "../../node_modules/playwright/index.mjs";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expectedAssertions, isQmsHost, isQmsUrl } from "./lib/browser.mjs";
+import { BROWSER_FORMAT, expectedAssertions, isQmsHost, isQmsUrl } from "./lib/browser.mjs";
 
 const arg = (k, d) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -60,7 +60,7 @@ const STANDIN = process.argv.includes("--standin");
 const HOSTS = STANDIN
   ? { blockscoutRest: /127\.0\.0\.1:8599\/api\/v2\//, blockscoutSocket: /127\.0\.0\.1:8599\/socket/, rpc: /127\.0\.0\.1:8599\/rpc/ }
   : { blockscoutRest: /testnet\.qmsscan\.io\/api\/v2\//, blockscoutSocket: /testnet\.qmsscan\.io/, rpc: /rpc\.testnet\.qms\.finance/ };
-const FORMAT = "qms-live-check/browser@2";
+const FORMAT = BROWSER_FORMAT;
 const NEGATIVE = process.argv.includes("--negative-control");
 if (NEGATIVE && !STANDIN) {
   console.error("app: --negative-control opens an extra WebSocket and is allowed only with --standin");

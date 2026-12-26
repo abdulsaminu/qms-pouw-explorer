@@ -3,6 +3,7 @@ export interface AssertionResult {
   name: string;
   pass: boolean;
 }
+export const BROWSER_FORMAT: string;
 export function isQmsHost(host: string, synthetic: boolean): boolean;
 export function isQmsUrl(url: string, synthetic: boolean): boolean;
 export const EXPECTED_ASSERTIONS: { multitab: string[]; multitabLiveOnly: string[]; check8: string[] };

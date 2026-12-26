@@ -376,6 +376,50 @@ describe("analyse(): browser run", () => {
       expect(r.reasons.join()).toMatch(why);
     }
   });
+  it("no format in either file: never verified, even with an endedAt and matching results", () => {
+    const { format: _f, ...done } = doneFile(results());
+    for (const d of [done, { endedAt: "2026-12-24T10:10:00Z" }]) {
+      const f = browser({ done: d });
+      f["browser-events.jsonl"] = f["browser-events.jsonl"].replace(`"format":"${FORMAT_B}",`, "");
+      expect(f["browser-events.jsonl"]).not.toContain(FORMAT_B);
+      const r = run(f);
+      expect(r.runEnded.browser).toBe(false);
+      expect(r.status).toBe("incomplete");
+      expect(r.reasons.join()).toMatch(/no log format in browser-events\.jsonl or browser-done\.json/);
+      expect(r.markdown).not.toMatch(/Browser run: ended normally/);
+    }
+  });
+  it("a format missing from the event log only, or unknown in both files: not verified", () => {
+    const edit = (from: string, to: string, done: object) => {
+      const f = browser({ done });
+      f["browser-events.jsonl"] = f["browser-events.jsonl"].replace(from, to);
+      return run(f);
+    };
+    const a = edit(`"format":"${FORMAT_B}",`, "", doneFile(results()));
+    expect([a.status, a.runEnded.browser]).toEqual(["incomplete", false]);
+    const b = edit(FORMAT_B, "something-else", { ...doneFile(results()), format: "something-else" });
+    expect([b.status, b.runEnded.browser]).toEqual(["incomplete", false]);
+    expect(b.reasons.join()).toMatch(/unknown browser log format something-else/);
+  });
+  it("an unexpected assertion is rejected in both files or in either one", () => {
+    const extra: A[] = [...results(), { group: "multitab", name: "something else", pass: true }];
+    for (const [recorded, done] of [[extra, extra], [extra, results()], [results(), extra]] as [A[], A[]][]) {
+      const r = run(browser({ recorded, done: doneFile(done) }));
+      expect([r.status, r.runEnded.browser]).toEqual(["incomplete", false]);
+      expect(r.reasons.join()).toMatch(/"multitab: something else" is not an expected assertion/);
+    }
+    // A known name in the wrong group, and the live-only assertion in a stand-in run, are unexpected too.
+    for (const a of [{ group: "check8", name: LEADER, pass: true }, { group: "multitab", name: "leader holds the QMS WebSocket", pass: true }]) expect(run(browser({ recorded: [...results(), a] })).status).toBe("incomplete");
+  });
+  it("an empty or whitespace-only assertion name is rejected in either file", () => {
+    for (const name of ["", " \t"]) {
+      const bad: A[] = [...results(), { group: "check8", name, pass: true }];
+      expect(run(browser({ done: doneFile(bad) })).reasons.join()).toMatch(/browser-done\.json has 1 malformed assertion result/);
+      const r = run(browser({ recorded: bad, done: doneFile(results()) }));
+      expect([r.status, r.runEnded.browser]).toEqual(["incomplete", false]);
+      expect(r.reasons.join()).toMatch(/browser-events\.jsonl has 1 malformed assertion result/);
+    }
+  });
   it("a failure recorded only in browser-done.json still fails the run", () => {
     expect(run(browser({ done: doneFile(results(true, [LEADER])) })).status).toBe("failed");
   });
@@ -428,6 +472,13 @@ describe("analyse(): browser run", () => {
     expect(r.markdown).toMatch(/\| A \| 0 \| 1 \| 4 \|/);
     expect(r.markdown).toMatch(/\| B \| 0 \| 1 \| not separable \(older log\) \|/);
     expect(r.markdown).toMatch(/\| C \| 0 \| 0 \| 0 \|/);
+  });
+  it("older logs: a close without a URL and with no recorded open is unknown, not QMS", () => {
+    const close = (tab: string, extra: object) => ({ t: "5", kind: "websocket_close", tab, ...extra });
+    const r = run(browser({ rows: [close("A", { frames: 12 }), close("B", { frames: 0 }), close("C", { frames: 3, url: QMS_WS })] }));
+    expect(r.markdown).toMatch(/\| A \| 0 \| 0 \| not separable \(older log\) \|/);
+    expect(r.markdown).toMatch(/\| B \| 0 \| 0 \| not separable \(older log\) \|/);
+    expect(r.markdown).toMatch(/\| C \| 0 \| 0 \| 3 \|/); // its own URL identifies it
   });
   it("the stand-in counts as QMS in a SYNTHETIC run only", () => {
     expect(isQmsHost("127.0.0.1:8599", true)).toBe(true);

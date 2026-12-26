@@ -24,7 +24,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { browserDoneProblems, isQmsHost, isQmsUrl } from "./lib/browser.mjs";
+import { BROWSER_FORMAT, browserDoneProblems, isQmsHost, isQmsUrl } from "./lib/browser.mjs";
 import { isFatal, readJsonl } from "./lib/jsonl.mjs";
 
 const range = (a) => (a.length ? `min ${Math.min(...a)}, max ${Math.max(...a)}` : "no samples");
@@ -184,7 +184,8 @@ export function analyse(dir) {
   const browserFormat = runFormat ?? browserDone?.format ?? null;
   const asserts = bevt.filter((e) => e.kind === "multitab_assert" || e.kind === "check8_assert");
   const failedAsserts = asserts.filter((e) => e.pass === false);
-  let browserEnded = browserDone !== null && typeof browserDone === "object" && !Array.isArray(browserDone) && typeof browserDone.endedAt === "string";
+  /** Set only once the format and the completion file have been validated. */
+  let browserEnded = false;
   if (failedAsserts.length)
     failures.push(`${failedAsserts.length} browser assertion${failedAsserts.length === 1 ? "" : "s"} failed (${[...new Set(failedAsserts.map((a) => (a.kind === "check8_assert" ? "check 8" : "multi-tab")))].join(", ")})`);
   if (browserRan && browserFormat) {
@@ -198,13 +199,14 @@ export function analyse(dir) {
     if (doneParsed) {
       const recorded = asserts.map((e) => ({ group: e.kind === "check8_assert" ? "check8" : "multitab", name: e.name, pass: e.pass }));
       const doneProblems = browserDoneProblems(browserDone, browserFormat, recorded, synthetic);
+      if (browserFormat !== BROWSER_FORMAT) doneProblems.unshift(`unknown browser log format ${browserFormat}`);
       if (runFormat == null) doneProblems.unshift("browser-events.jsonl has no run event with a format");
       browserEnded = !doneProblems.length;
       if (doneProblems.length) incomplete.push(`browser: completion not verified: ${doneProblems.join("; ")}`);
       const failedInDone = Array.isArray(browserDone?.assertions) ? browserDone.assertions.filter((a) => a?.pass === false).length : 0;
       if (failedInDone && !failedAsserts.length) failures.push(`${failedInDone} browser assertion${failedInDone === 1 ? "" : "s"} failed according to browser-done.json`);
     }
-  } else if (browserRan && doneParsed && !browserEnded) incomplete.push("browser: browser-done.json has no end time, so completion cannot be verified");
+  } else if (browserRan && doneParsed) incomplete.push("browser: no log format in browser-events.jsonl or browser-done.json, so completion cannot be verified");
 
   const status = failures.length ? "failed" : incomplete.length ? "incomplete" : legacyProbe ? "unconfirmed" : "complete";
 
@@ -375,14 +377,14 @@ export function analyse(dir) {
     p("|---|---|---|---|");
     const tabs = [...new Set([...breq.map((r) => r.tab), ...bevt.filter((e) => e.tab).map((e) => e.tab)])].filter(Boolean).sort();
     // Sockets are classified by URL, connections and frames alike. Close events in older logs
-    // carry no URL: their frames count only if every socket the tab opened was to QMS, otherwise they are unknown.
+    // carry no URL: their frames count only if the tab has recorded opens and all were to QMS. With mixed opens, or none, they are unknown.
     const qmsSocket = (e) => isQmsUrl(e.url, synthetic);
     for (const t of tabs) {
       const opened = bevt.filter((e) => e.kind === "websocket_open" && e.tab === t);
       const closed = bevt.filter((e) => e.kind === "websocket_close" && e.tab === t);
-      const legacyAll = opened.every(qmsSocket);
-      const legacyNone = !opened.some(qmsSocket);
-      const unknown = closed.some((e) => e.url == null && (e.frames ?? 0) > 0) && !legacyAll && !legacyNone;
+      const legacyAll = opened.length > 0 && opened.every(qmsSocket);
+      const legacyNone = opened.length > 0 && !opened.some(qmsSocket);
+      const unknown = closed.some((e) => e.url == null && (!opened.length || (e.frames ?? 0) > 0)) && !legacyAll && !legacyNone;
       const frames = closed.filter((e) => (e.url == null ? legacyAll : qmsSocket(e))).reduce((a, e) => a + (e.frames ?? 0), 0);
       p(`| ${t} | ${breq.filter((r) => r.tab === t && isQmsHost(r.host, synthetic)).length} | ${opened.filter(qmsSocket).length} | ${unknown ? "not separable (older log)" : frames} |`);
     }
