@@ -215,15 +215,6 @@ export function FinalityBadge({ finalized, known = true }: { finalized: boolean;
   );
 }
 
-/**
- * Verification slot. Only an in-browser recomputation may say "Verified";
- * the verifier arrives with the QUBO Explorer stage, so every slot reads
- * "Not yet verified" in this build.
- */
-export function VerifiedSlot() {
-  return <span className="text-[12px] text-muted">Not yet verified</span>;
-}
-
 export function LifecycleSteps({ produced = true, enriched, finalized, compact = false }: { produced?: boolean | undefined; enriched: boolean; finalized: boolean; compact?: boolean | undefined }) {
   const steps = [
     { label: "Produced", on: produced },

@@ -10,9 +10,10 @@ import { describeError } from "@/lib/live/clients";
 import { formatAmount, formatHeight, formatInteger, formatPercent, shortHash, utc } from "@/lib/format";
 import { EXTERNAL_EXPLORER, externalAddress, externalTx } from "@/lib/network";
 import { PLACEHOLDER_NOTE, type Provenance } from "@/lib/evidence";
-import { Amount, CellGlyph, CopyButton, EvidenceChip, FinalityBadge, Hash, LifecycleSteps, Objective, PlaceholderBadge, Prov, RelativeTime, VerifiedSlot, cx } from "../ui/primitives";
+import { Amount, CellGlyph, CopyButton, EvidenceChip, FinalityBadge, Hash, LifecycleSteps, Objective, PlaceholderBadge, Prov, RelativeTime, cx } from "../ui/primitives";
 import { Field, Notice, Panel } from "../ui/layout";
 import { DiagnosticNote, LoadingBlock, Mismatch, Pending, Skeleton, Unavailable, type MismatchItem } from "../ui/states";
+import { VerificationStatus, VerifyPanel } from "../qubo/VerifyPanel";
 import { SolutionMap } from "../ui/SolutionMap";
 
 const TABS = [
@@ -271,7 +272,7 @@ function MiningTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
                 </span>
               </Field>
               <Field label="Verification">
-                <VerifiedSlot />
+                <VerificationStatus meta={d.meta.data?.raw} />
               </Field>
               <Field label="Problem size">
                 <span className="num">
@@ -291,6 +292,13 @@ function MiningTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
           </div>
         ) : null}
       </Panel>
+      {d.meta.data && q ? (
+        <Panel title="Objective verification" className="xl:col-span-12" as="div">
+          <div className="max-w-[760px]">
+            <VerifyPanel meta={d.meta.data.raw} />
+          </div>
+        </Panel>
+      ) : null}
     </div>
   );
 }

@@ -13,7 +13,7 @@ test.describe("Overview", () => {
     await expect(hero.getByText("Reported objective")).toBeVisible();
     await expect(hero.getByRole("img", { name: /Reported solution for block .*variables set to 1/ })).toBeVisible();
     await expect(hero.getByText("Not yet verified")).toBeVisible();
-    await expect(hero.getByRole("button", { name: "Verify in your browser" })).toBeDisabled();
+    await expect(hero.getByRole("button", { name: "Verify in your browser" })).toBeEnabled();
     await expect(hero.getByText(/−\d\.\d\d × 10/).first()).toBeAttached();
     // Stream: 12 rows on desktop, newest first.
     const rows = page.locator("#stream tbody tr");

@@ -17,6 +17,7 @@
   --fg-faint: #5e6875;
   --accent: #9d8cff;
   --verified: #3ddc97;
+  --verified-fg: #3ddc97;
   --mismatch: #ff6b6b;
   --pending: #e8c468;
   /* Text use of the pending colour (AA at 12 px). Same as the token in dark. */
@@ -41,6 +42,8 @@
   --fg-faint: #8a93a0;
   --accent: #5b45e0;
   --verified: #0e9f63;
+  /* Text use of the verified colour: #0E9F63 is 3.4:1 on white, this step is above 5:1. */
+  --verified-fg: #0a7a4b;
   --mismatch: #d63b3b;
   --pending: #a67c00;
   /* #A67C00 is 3.6:1 on the light background; text uses a darker step (4.9:1). Step 4 deviation D9. */
@@ -68,6 +71,7 @@
   --color-mismatch: var(--mismatch);
   --color-pending: var(--pending);
   --color-pending-fg: var(--pending-fg);
+  --color-verified-fg: var(--verified-fg);
   --color-unavailable: var(--unavailable);
   --color-qneg: var(--q-neg);
   --color-qzero: var(--q-zero);

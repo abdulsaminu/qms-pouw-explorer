@@ -17,7 +17,15 @@
  *         clear=1 removes mismatch, unindexed and ahead;
  *         finstuck=1: the RPC "finalized" tag errors while the head keeps moving;
  *         gaps=1: Blockscout lists the newest blocks out of order, skipping some heights for ~8 s;
- *         blockscout=hang: Blockscout REST accepts requests and never answers)
+ *         blockscout=hang: Blockscout REST accepts requests and never answers;
+ *         wrongobj=H: the reported objective of block H is off by one;
+ *         instance=ok|corrupt|truncate|stall|slow|down: how matrix downloads behave;
+ *         clear=1 also removes wrongobj)
+ *
+ * QUBO data: blocks 1, 179940 and 179949 carry the real metadata and matrix.
+ * Every other block uses the real matrix of 179940 with that block's own
+ * identifiers in the file header, a synthetic solution, and an objective
+ * computed here, independently of packages/qubo-engine.
  *
  * Patterns modelled on Testnet 2 (21 Dec 2026 samples): ~10 s blocks
  * (1–41 s), PoUW enrichment 5–50 s after a block appears, finalized ≈ head − 2,
@@ -27,6 +35,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,7 +43,8 @@ const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => (a.star
 const PORT = Number(args.port ?? process.env.STANDIN_PORT ?? 8599);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const GENESIS = "0xd6cc3645464c52b28689279443579352b41211474f0ed14b1fb9115b341cc8dc";
-const INSTANCE = readFileSync(join(ROOT, "fixtures/qubo/179940/instance.mtx.gz"));
+/** The three real QMS instances, served byte for byte at their own heights. */
+const REAL_INSTANCE = Object.fromEntries([1, 179940, 179949].map((h) => [h, readFileSync(join(ROOT, `fixtures/qubo/${h}/instance.mtx.gz`))]));
 const REAL_META = Object.fromEntries(
   [1, 179940, 179949].map((h) => [h, JSON.parse(readFileSync(join(ROOT, `fixtures/qubo/${h}/meta.json`), "utf8"))]),
 );
@@ -42,7 +52,7 @@ const REAL_META = Object.fromEntries(
 // ---------------------------------------------------------------- chain model
 const H0 = Number(args.head ?? 180420); // head at start
 const T0 = Math.floor(Date.now() / 1000); // timestamp of H0
-const ctl = { blockscout: "up", qubo: "up", rpc: "up", mismatch: new Set(), unindexed: new Set(), ahead: new Set(), frozen: false, frozenAt: 0, reset: false, finstuck: false, gaps: false };
+const ctl = { blockscout: "up", qubo: "up", rpc: "up", mismatch: new Set(), unindexed: new Set(), ahead: new Set(), wrongobj: new Set(), instance: "ok", frozen: false, frozenAt: 0, reset: false, finstuck: false, gaps: false };
 
 const h256 = (s) => "0x" + createHash("sha256").update(s).digest("hex");
 const rnd = (h, salt) => parseInt(createHash("sha256").update(`${salt}:${h}`).digest("hex").slice(0, 8), 16) / 0xffffffff;
@@ -79,7 +89,8 @@ const finalized = () => head() - 2 - (rnd(head(), "lag") < 0.15 ? 1 : 0);
 const enrichDelay = (h) => 5 + Math.floor(rnd(h, "enr") * 45);
 const enriched = (h) => nowS() >= timestamp(h) + enrichDelay(h) || h < H0 - 30;
 
-const blockHash = (h) => (h === 0 ? (ctl.reset ? h256("other-genesis") : GENESIS) : h256(`block:${h}`));
+const blockHash = (h) => (REAL_META[h] ? REAL_META[h].execution_block_hash.toLowerCase() : h === 0 ? (ctl.reset ? h256("other-genesis") : GENESIS) : h256(`block:${h}`));
+const parentRoot = (h) => (REAL_META[h] ? REAL_META[h].parent_block_root.toLowerCase() : h256(`pbr:${h}`));
 const difficulty = (h) => 7348 + Math.round(28 + 26 * Math.sin(h / 37) + 6 * (rnd(h, "d") - 0.5));
 const nonce = (h) => Math.floor(-Math.log(1 - rnd(h, "n") * 0.999) * 1750);
 const txCount = (h) => (rnd(h, "tx") < 0.1 ? 0 : Math.floor(rnd(h, "tx2") * 124));
@@ -118,7 +129,7 @@ function rpcBlock(h, full) {
     difficulty: "0x0",
     nonce: "0x0000000000000000",
     mixHash: "0x" + "0".repeat(64),
-    parentBeaconBlockRoot: h256(`pbr:${h}`),
+    parentBeaconBlockRoot: parentRoot(h),
     withdrawalsRoot: h256(`wr:${h}`),
     size: hex(1200 + txs.length * 110),
     uncles: [],
@@ -186,22 +197,86 @@ function bsBlock(h) {
 /** gaps=1: even heights are indexed late, until 8 s after the next block appears (out-of-order indexing). */
 const late = (h) => ctl.gaps && h % 2 === 0 && nowS() < timestamp(h + 1) + 8;
 
+/** The 179940 matrix as text after its header, and as integers (lower triangle, column by column). */
+const BASE = (() => {
+  const text = gunzipSync(REAL_INSTANCE[179940]).toString("latin1");
+  const at = text.search(/^1024 1024$/m);
+  const body = text.slice(at);
+  return { body, tri: Float64Array.from(body.slice(body.indexOf("\n") + 1).trim().split(/\s+/), Number) };
+})();
+
+function objective(bits) {
+  const ones = [...bits].flatMap((b, i) => (b === "1" ? [i] : []));
+  let sum = 0n;
+  for (const j of ones)
+    for (const i of ones) {
+      if (i < j) continue;
+      const q = BigInt(BASE.tri[(j * (2 * 1024 - j + 1)) / 2 + (i - j)]);
+      sum += i === j ? q : 2n * q;
+    }
+  return sum;
+}
+
+const metaCache = new Map();
 function quboMeta(h) {
-  if (REAL_META[h]) return { ...REAL_META[h], execution_block_hash: blockHash(h), parent_block_root: h256(`pbr:${h}`) };
-  const bits = Array.from({ length: 1024 }, (_, i) => (rnd(`${h}:${i}`, "x") < 0.615 ? "1" : "0")).join("");
-  const obj = -(40_000n + BigInt(Math.floor(rnd(h, "obj") * 9_500))) * 10n ** 15n - BigInt(Math.floor(rnd(h, "o2") * 1e15));
-  return {
-    block_number: h,
-    execution_block_hash: blockHash(h),
-    beacon_slot: h,
-    beacon_block_root: h256(`bbr:${h}`),
-    parent_block_root: h256(`pbr:${h}`),
-    instance_hash: h256(`ih:${h}`),
-    objective_value: obj.toString(),
-    problem_size: 1024,
-    solution_length: 1024,
-    solution: bits,
-  };
+  if (!metaCache.has(h)) {
+    const solution = Array.from({ length: 1024 }, (_, i) => (rnd(`${h}:${i}`, "x") < 0.615 ? "1" : "0")).join("");
+    metaCache.set(
+      h,
+      REAL_META[h] ?? {
+        block_number: h,
+        execution_block_hash: blockHash(h),
+        beacon_slot: h,
+        beacon_block_root: h256(`bbr:${h}`),
+        parent_block_root: parentRoot(h),
+        instance_hash: h256(`ih:${h}`),
+        objective_value: objective(solution).toString(),
+        problem_size: 1024,
+        solution_length: 1024,
+        solution,
+      },
+    );
+  }
+  const m = metaCache.get(h);
+  return ctl.wrongobj.has(h) ? { ...m, objective_value: (BigInt(m.objective_value) + 1n).toString() } : m;
+}
+
+let lastInstance = { h: -1, bytes: null };
+function instanceBytes(h) {
+  if (REAL_INSTANCE[h]) return REAL_INSTANCE[h];
+  if (lastInstance.h !== h) {
+    const head = `%%MatrixMarket matrix array integer symmetric\n% execution block ${h} (${blockHash(h)}), beacon parent root ${parentRoot(h)}, instance hash ${h256(`ih:${h}`)}\n`;
+    lastInstance = { h, bytes: gzipSync(Buffer.from(head + BASE.body, "latin1"), { level: 1 }) };
+  }
+  return lastInstance.bytes;
+}
+
+function sendInstance(req, res, h) {
+  if (ctl.instance === "down") return json(res, 503, { error: "unavailable" });
+  let bytes = instanceBytes(h);
+  if (ctl.instance === "corrupt") {
+    bytes = Buffer.from(bytes);
+    bytes.fill(0x55, bytes.length >> 1, (bytes.length >> 1) + 4096);
+  }
+  res.writeHead(200, { "content-type": "application/gzip", "content-length": String(bytes.length), "content-disposition": `attachment; filename="qubo-instance-block-${h}.mtx.gz"` });
+  if (req.method === "HEAD") return res.end();
+  const half = bytes.length >> 1;
+  if (ctl.instance === "truncate") return res.write(bytes.subarray(0, half), () => setTimeout(() => res.destroy(), 200));
+  if (ctl.instance === "stall") return res.write(bytes.subarray(0, half));
+  if (ctl.instance === "slow") {
+    const step = Math.ceil(bytes.length / 40);
+    let at = 0;
+    const t = setInterval(() => {
+      if (res.destroyed) return clearInterval(t);
+      res.write(bytes.subarray(at, (at += step)));
+      if (at >= bytes.length) {
+        clearInterval(t);
+        res.end();
+      }
+    }, 150);
+    return;
+  }
+  return res.end(bytes);
 }
 
 // ---------------------------------------------------------------- HTTP
@@ -251,8 +326,8 @@ function route(req, res) {
     return res.end();
   }
   if (p === "/__control") {
-    for (const k of ["blockscout", "qubo", "rpc"]) if (url.searchParams.has(k)) ctl[k] = url.searchParams.get(k);
-    for (const k of ["mismatch", "unindexed", "ahead"]) {
+    for (const k of ["blockscout", "qubo", "rpc", "instance"]) if (url.searchParams.has(k)) ctl[k] = url.searchParams.get(k);
+    for (const k of ["mismatch", "unindexed", "ahead", "wrongobj"]) {
       if (url.searchParams.has("clear")) ctl[k].clear();
       if (url.searchParams.has(k)) ctl[k].add(Number(url.searchParams.get(k)));
     }
@@ -263,7 +338,7 @@ function route(req, res) {
       ctl.frozen = url.searchParams.get("freeze") === "1";
       ctl.frozenAt = Date.now() / 1000;
     }
-    return json(res, 200, { ...ctl, mismatch: [...ctl.mismatch], unindexed: [...ctl.unindexed], ahead: [...ctl.ahead], head: head(), finalized: finalized() });
+    return json(res, 200, { ...ctl, mismatch: [...ctl.mismatch], unindexed: [...ctl.unindexed], ahead: [...ctl.ahead], wrongobj: [...ctl.wrongobj], head: head(), finalized: finalized() });
   }
   if (p === "/rpc" && req.method === "POST") {
     if (ctl.rpc === "down") return json(res, 503, { error: "rpc down" });
@@ -313,8 +388,7 @@ function route(req, res) {
     const h = Number(q[1]);
     if (h > head() || h < 1) return json(res, 404, { error: "not_found" });
     if (!q[2]) return json(res, 200, quboMeta(h));
-    res.writeHead(200, { "content-type": "application/gzip", "content-length": String(INSTANCE.length), "content-disposition": `attachment; filename="qubo-instance-block-${h}.mtx.gz"` });
-    return res.end(req.method === "HEAD" ? undefined : INSTANCE);
+    return sendInstance(req, res, h);
   }
   json(res, 404, { error: "no route" });
 }

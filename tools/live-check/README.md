@@ -23,6 +23,14 @@ node tools/live-check/app.mjs --out $RUN
 node tools/live-check/analyse.mjs $RUN
 ```
 
+Verification check (separate from the three steps above). It clicks "Verify in
+your browser" on real blocks of a running explorer, local or deployed, and
+compares the values shown with the QMS service read directly:
+
+```sh
+NODE_USE_ENV_PROXY=1 node tools/live-check/verify.mjs --url http://127.0.0.1:3100 --out $RUN   # writes verify.json and screenshots
+```
+
 Rules: no wallets, keys, transactions or token transfers; do not push or deploy;
 label results LIVE vs SYNTHETIC.
 

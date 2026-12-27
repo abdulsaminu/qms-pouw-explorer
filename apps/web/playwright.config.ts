@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 
 /**
@@ -13,6 +15,10 @@ const env = {
   QMS_QUBO_UPSTREAM: "http://127.0.0.1:8599",
   QMS_BLOCKSCOUT_API_URL: "http://127.0.0.1:8599/api/v2",
 };
+
+// The server keeps finalized blocks on disk across restarts. Stand-in blocks change between runs and
+// versions, so a run must not start with an earlier run's blocks. Workers load this file too: main process only.
+if (process.env.TEST_WORKER_INDEX === undefined) rmSync(join(import.meta.dirname, ".next/cache/fetch-cache"), { recursive: true, force: true });
 
 export default defineConfig({
   testDir: "e2e",

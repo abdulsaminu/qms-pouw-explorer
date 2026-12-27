@@ -285,7 +285,11 @@ export function createQuboProxy(partial: Partial<ProxyConfig> & Pick<ProxyConfig
       headers.set("cache-control", await cacheControlFor(height));
       const disp = res.headers.get("content-disposition");
       headers.set("content-disposition", disp && FILENAME_RE.test(disp) ? disp : `attachment; filename="qubo-instance-block-${height}.mtx.gz"`);
-      if (expectedLen != null) headers.set("content-length", String(expectedLen));
+      if (expectedLen != null) {
+        headers.set("content-length", String(expectedLen));
+        // Next.js sends streamed bodies chunked and drops Content-Length; this keeps the size for progress and completeness.
+        headers.set("x-instance-bytes", String(expectedLen));
+      }
 
       if (method === "HEAD" || !res.body) {
         res.__detach?.();

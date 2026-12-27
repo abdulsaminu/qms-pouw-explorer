@@ -307,6 +307,9 @@ describe("qubo client (proxy contract)", () => {
     expect(d.contentLength).toBe(Number(hdr.headers["content-length"]));
     expect(new Uint8Array(await new Response(d.body).arrayBuffer())).toEqual(gz);
     expect((await catchErr(q.instance(2))).message).toMatch(/Content-Encoding/);
+    // A server that streams chunked drops Content-Length; the proxy's own header still gives the size.
+    const chunked = createQuboClient(QMS_TESTNET_2, { fetch: mockFetch(() => new Response(gz, { headers: { "x-instance-bytes": "7" } })), retries: 0 });
+    expect((await chunked.instance(1)).contentLength).toBe(7);
   });
 });
 

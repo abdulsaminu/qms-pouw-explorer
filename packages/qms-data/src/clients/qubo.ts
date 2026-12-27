@@ -14,7 +14,7 @@ export interface QuboClientOptions {
 export interface InstanceDownload {
   /** gzip bytes exactly as served; pass straight to the engine's parseInstance. */
   body: ReadableStream<Uint8Array>;
-  /** From Content-Length; drives the dynamic download size and progress. */
+  /** From Content-Length, or the proxy's x-instance-bytes when a server dropped it; drives the dynamic download size and progress. */
   contentLength: number | null;
 }
 
@@ -69,6 +69,6 @@ export function createQuboClient(cfg: NetworkConfig, o: QuboClientOptions = {}) 
 export type QuboClient = ReturnType<typeof createQuboClient>;
 
 function lengthOf(res: Response): number | null {
-  const v = Number(res.headers.get("content-length"));
+  const v = Number(res.headers.get("content-length") ?? res.headers.get("x-instance-bytes"));
   return Number.isSafeInteger(v) && v > 0 ? v : null;
 }

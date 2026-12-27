@@ -100,6 +100,7 @@ describe("instance route", () => {
     expect(r.headers.get("content-type")).toBe("application/gzip");
     expect(r.headers.get("content-encoding")).toBeNull();
     expect(r.headers.get("content-length")).toBe(String(gz.byteLength));
+    expect(r.headers.get("x-instance-bytes")).toBe(String(gz.byteLength));
     expect(r.headers.get("content-disposition")).toBe('attachment; filename="qubo-instance-block-179940.mtx.gz"');
     expect(r.headers.get("cache-control")).toBe(CACHE.finalized);
     expect(noCors(r)).toEqual([]);

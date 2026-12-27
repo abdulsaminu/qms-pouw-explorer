@@ -1,23 +1,28 @@
 "use client";
+import { useState } from "react";
+import Link from "next/link";
 import { useFinalized } from "@/hooks/useNetwork";
 import { useQuboMeta } from "@/hooks/useQubo";
+import { useVerifications } from "@/lib/live/verifications";
 import { describeError } from "@/lib/live/clients";
 import { formatHeight, formatInteger } from "@/lib/format";
-import { CellGlyph, EvidenceChip, FinalityBadge, Hash, Height, Objective, Prov, VerifiedSlot } from "../ui/primitives";
-import { Button, Panel } from "../ui/layout";
+import { CellGlyph, EvidenceChip, FinalityBadge, Hash, Height, Objective, Prov } from "../ui/primitives";
+import { Panel } from "../ui/layout";
 import { LoadingBlock, Skeleton, Unavailable } from "../ui/states";
+import { VerificationStatus, VerifyPanel } from "../qubo/VerifyPanel";
 import { SolutionMap } from "../ui/SolutionMap";
-
-const LATER = "Available with the QUBO Explorer stage";
 
 /**
  * "Latest useful work": the QUBO problem and reported solution of the latest
  * finalized block. Metadata only; the 4.3 MB instance is never fetched
- * automatically (Phase 2: user action only).
+ * automatically (Phase 2: user action only). The panel follows the latest
+ * finalized block until a verification starts, then stays on that block.
  */
 export function Hero() {
   const fin = useFinalized();
-  const h = fin.data ?? null;
+  const [pinned, setPinned] = useState<number | null>(null);
+  const latest = fin.data ?? null;
+  const h = pinned ?? latest;
   const meta = useQuboMeta(h, { finalized: true });
   const s = meta.data?.summary;
 
@@ -73,23 +78,32 @@ export function Hero() {
                   </Prov>
                   <Objective value={s.objectiveValue} form="full" copy className="text-[13px] text-muted" />
                   <div className="mt-1">
-                    <VerifiedSlot />
+                    <VerificationStatus meta={meta.data?.raw} />
                   </div>
                 </div>
               </div>
             ) : null}
 
-            <div className="mt-auto flex flex-wrap items-center gap-3">
-              <Button variant="primary" disabled aria-describedby="hero-later">
-                Verify in your browser
-              </Button>
-              <span className="cursor-not-allowed text-[14px] text-muted" aria-disabled="true">
-                Open problem
-              </span>
-              <span id="hero-later" className="micro text-muted">
-                {LATER}
-              </span>
-            </div>
+            {meta.data && h != null ? (
+              <div className="mt-auto space-y-3">
+                <VerifyPanel key={h} meta={meta.data.raw} onStart={() => setPinned(h)} />
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+                  <Link href={`/block/${h}?tab=mining`}>Problem and mining details</Link>
+                  {pinned != null && latest != null && latest > pinned && (
+                    <button
+                      type="button"
+                      className="text-accent hover:underline"
+                      onClick={() => {
+                        if (useVerifications.getState().jobs[pinned]?.status === "running") useVerifications.getState().cancel();
+                        setPinned(null);
+                      }}
+                    >
+                      Show the latest block instead
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       )}

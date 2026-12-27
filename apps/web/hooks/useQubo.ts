@@ -1,20 +1,21 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
-import { quboSummary } from "@qms-pouw/qms-data";
+import { genesisKey, quboSummary } from "@qms-pouw/qms-data";
 import { qubo, tracked } from "@/lib/live/clients";
+import { NETWORK } from "@/lib/network";
 import { useHydrated } from "@/lib/clock";
 import { serverView } from "./hydration";
 
 /**
  * QUBO metadata for one block, on demand, through this explorer's proxy.
  * Finalized metadata never changes, so it is cached for the session.
- * The instance itself (~4.3 MB) is never fetched here: only by user action,
- * which arrives with the QUBO Explorer stage.
+ * The instance itself (~4.3 MB) is never fetched here: only by user action
+ * (see lib/verification.ts).
  */
 export function useQuboMeta(height: number | null | undefined, opts: { enabled?: boolean; finalized?: boolean } = {}) {
   const hydrated = useHydrated();
   const q = useQuery({
-    queryKey: ["qubo", "meta", height],
+    queryKey: ["qubo", "meta", genesisKey(NETWORK), height],
     enabled: height != null && (opts.enabled ?? true),
     queryFn: async ({ signal }) => {
       const raw = await tracked("qubo", () => qubo.metadata(height!, signal));

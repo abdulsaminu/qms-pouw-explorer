@@ -24,6 +24,7 @@
     "next-env.d.ts",
     "**/*.ts",
     "**/*.tsx",
+    "../../test-support/fixtures.d.ts",
     ".next/types/**/*.ts"
   ],
   "exclude": [
