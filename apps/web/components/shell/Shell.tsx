@@ -143,7 +143,7 @@ function TopBar() {
   const pathname = usePathname();
   const open = usePalette((s) => s.setOpen);
   return (
-    <header className="sticky top-0 z-30 hidden h-14 border-b border-line bg-bg/95 backdrop-blur md:block">
+    <header className="sticky top-0 z-30 hidden h-14 border-b border-line bg-bg/95 backdrop-blur lg:block">
       <div className="mx-auto flex h-14 max-w-[1424px] items-center gap-4 px-6 xl:px-8">
         <Wordmark />
         <nav aria-label="Primary" className="flex items-center">
@@ -255,7 +255,7 @@ function DepthValue({ d }: { d: Depth }) {
 function StatusStrip() {
   const s = useStatus();
   return (
-    <div className="sticky top-14 z-20 hidden h-9 border-b border-line bg-surface md:block" role="region" aria-label="Network status">
+    <div className="sticky top-14 z-20 hidden h-9 border-b border-line bg-surface lg:block" role="region" aria-label="Network status">
       <div className="mx-auto flex h-9 max-w-[1424px] items-center gap-5 overflow-hidden px-6 xl:px-8" aria-live="off">
         <Fig label="Head" value={s.head != null ? <Link href={`/block/${s.head}`}>{formatHeight(s.head)}</Link> : null} />
         <Fig label="Finalized" value={s.finalized != null ? <Link href={`/block/${s.finalized}`}>{formatHeight(s.finalized)}</Link> : null} />
@@ -290,7 +290,7 @@ function MobileHeader() {
     return () => window.removeEventListener("scroll", on);
   }, []);
   return (
-    <header className={cx("sticky top-0 z-30 h-[84px] transition-transform duration-200 md:hidden", hidden && "-translate-y-[52px]")}>
+    <header className={cx("sticky top-0 z-30 h-[84px] transition-transform duration-200 lg:hidden", hidden && "-translate-y-[52px]")}>
       <div className="flex h-[52px] items-center gap-2 border-b border-line bg-bg px-4">
         <Wordmark short />
         <span className="micro rounded-[4px] border border-line px-1 text-muted">Independent</span>
@@ -343,7 +343,7 @@ function MobileTabBar() {
   const open = usePalette((s) => s.setOpen);
   const item = "flex h-16 flex-1 flex-col items-center justify-center gap-1 text-[11px]";
   return (
-    <nav aria-label="Primary" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-bg pb-[env(safe-area-inset-bottom)] md:hidden">
+    <nav aria-label="Primary" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-bg pb-[env(safe-area-inset-bottom)] lg:hidden">
       <Link href="/" aria-current={pathname === "/" ? "page" : undefined} className={cx(item, pathname === "/" ? "text-text" : "text-muted", "hover:no-underline")}>
         <Home size={20} strokeWidth={1.5} aria-hidden />
         Overview
@@ -375,7 +375,7 @@ function MobileTabBar() {
 function Footer() {
   const [legend, setLegend] = useState(false);
   return (
-    <footer className="mt-12 border-t border-line pb-24 md:pb-0">
+    <footer className="mt-12 border-t border-line pb-24 lg:pb-0">
       <div className="mx-auto max-w-[1424px] px-4 py-6 md:px-6 xl:px-8">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted">
           <span className="text-muted" title={LATER_STAGE}>
@@ -448,7 +448,7 @@ function ResumedToast() {
   }, [at]);
   if (!at) return null;
   return (
-    <div role="status" className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-[6px] border border-line-strong bg-raised px-4 py-2 text-[13px] md:bottom-6" style={{ boxShadow: "var(--popover-shadow)" }}>
+    <div role="status" className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-[6px] border border-line-strong bg-raised px-4 py-2 text-[13px] lg:bottom-6" style={{ boxShadow: "var(--popover-shadow)" }}>
       Updated just now
     </div>
   );

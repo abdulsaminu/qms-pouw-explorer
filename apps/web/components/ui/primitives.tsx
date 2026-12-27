@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Check, Copy, ExternalLink } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { amountTitle, formatAmount, formatHeight, formatObjectiveFull, formatObjectiveShort, relativeTime, shortHash, utc } from "@/lib/format";
 import { EVIDENCE, PLACEHOLDER_NOTE, type Evidence, type Provenance } from "@/lib/evidence";
 import { useNow } from "@/lib/clock";
@@ -119,13 +119,27 @@ export function Amount({ atto, placeholder = false, unit = true, className }: { 
 
 export function Objective({ value, form, copy = false, className }: { value: bigint; form: "short" | "full"; copy?: boolean | undefined; className?: string | undefined }) {
   return (
-    <span className={cx("inline-flex items-center gap-1", className)}>
-      <span className="font-mono tabular-nums" title={formatObjectiveFull(value)}>
-        {form === "short" ? <ShortObjective text={formatObjectiveShort(value)} /> : formatObjectiveFull(value)}
+    <span className={cx("inline-flex max-w-full items-center gap-1", className)}>
+      <span className="min-w-0 font-mono tabular-nums" title={formatObjectiveFull(value)}>
+        {form === "short" ? <ShortObjective text={formatObjectiveShort(value)} /> : <FullObjective text={formatObjectiveFull(value)} />}
       </span>
       {copy && <CopyButton value={value.toString()} label="objective value" />}
     </span>
   );
+}
+
+/** All digits, allowed to wrap after a comma so a narrow panel never overflows. */
+function FullObjective({ text }: { text: string }) {
+  return text.split(",").map((group, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          ,<wbr />
+        </>
+      )}
+      {group}
+    </Fragment>
+  ));
 }
 
 const FROM_SUP: Record<string, string> = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁻": "-" };

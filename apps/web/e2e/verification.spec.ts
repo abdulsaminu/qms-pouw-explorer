@@ -134,3 +134,17 @@ test("phone-sized screen, processor slowed 6 times: finishes and the page stays 
   await axe(page, "mobile/verified");
   await ctx.close();
 });
+
+test("no page scrolls sideways, at any common width", async ({ page }) => {
+  for (const path of ["/block/179940?tab=mining", "/block/179940", "/blocks", "/"]) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    if (path.includes("mining")) await openMining(page, 179940);
+    else await page.goto(path);
+    await page.waitForTimeout(1500);
+    for (const width of [360, 390, 640, 768, 900, 1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `${path} at ${width} px`).toBeLessThanOrEqual(0);
+    }
+  }
+});
