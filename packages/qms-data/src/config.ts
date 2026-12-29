@@ -13,7 +13,7 @@ export interface NetworkConfig {
   /** Blockscout Phoenix socket URL. */
   blockscoutSocketUrl: string;
   /**
-   * This explorer's own QUBO proxy base (built in a later stage). The browser
+   * This explorer's own QUBO proxy base (packages/qubo-proxy). The browser
    * never calls the QMS /v1 routes directly: they send no CORS headers.
    */
   quboProxyBase: string;

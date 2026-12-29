@@ -347,7 +347,7 @@ let WINDOW_END = 0;
 // Intake closes first, so nothing that arrives from here on enters the measurement. Then the sources
 // stop, and observations already accepted finish their scheduled checks (up to DRAIN_MS) or are stopped.
 // Hard-bounded: LOOP_STOP_MS for polling, then DRAIN_MS + ABORT_GRACE_MS.
-const { loopStop, drain } = await endWindow({
+const { loopStop, drain, pushCloseError } = await endWindow({
   tracker,
   closePushSource: () => sock.close(),
   loop: finLoop,
@@ -359,6 +359,7 @@ const { loopStop, drain } = await endWindow({
     event("window_end", { minutes: MINUTES, measuredMs: WINDOW_END - WINDOW_START, ...at });
   },
 });
+if (pushCloseError) event("error", { label: "push source", error: `close failed: ${pushCloseError}` });
 if (loopStop.timedOut) event("error", { label: "finality loop", error: `cycle still running ${LOOP_STOP_MS / 1000} s after stop; abandoned` });
 event("drain", { ...drain, graceMs: DRAIN_MS, abortGraceMs: ABORT_GRACE_MS });
 

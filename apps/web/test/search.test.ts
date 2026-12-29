@@ -21,7 +21,7 @@ describe("search resolves by pattern", () => {
     expect(parseSearch(a)[0]).toMatchObject({ kind: "address", external: true, href: `https://testnet.qmsscan.io/address/${a}` });
   });
   it("Rewards and Finality are listed as pages", () => {
-    for (const href of ["/network/rewards", "/network/finality"]) expect(PALETTE_PAGES).toContainEqual(expect.objectContaining({ href, available: true }));
+    for (const href of ["/network/rewards", "/network/finality", "/data"]) expect(PALETTE_PAGES).toContainEqual(expect.objectContaining({ href }));
   });
   it("anything else: no guessing", () => {
     expect(parseSearch("hello")[0]!.kind).toBe("none");

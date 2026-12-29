@@ -29,6 +29,8 @@ export function serverNetwork(): NetworkConfig {
   };
 }
 
+export const REPOSITORY = "https://github.com/abdulsaminu/qms-pouw-explorer";
+
 /** External explorer for transaction and address detail (search rules, Transactions tab). */
 export const EXTERNAL_EXPLORER = "https://testnet.qmsscan.io";
 export const externalTx = (hash: string) => `${EXTERNAL_EXPLORER}/tx/${hash}`;

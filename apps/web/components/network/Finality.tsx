@@ -19,7 +19,10 @@ const source = (endpoint: string, fetchedMs: number): Provenance => ({ source: "
 function HeightCard({ name, meaning, row, p, isHead = false }: { name: string; meaning: string; row: HeightRow; p: Provenance; isHead?: boolean }) {
   return (
     <section aria-label={name} className="min-w-0 rounded-[4px] border border-line p-4">
-      <h3 className="label">{name}</h3>
+      <div className="flex items-center gap-2">
+        <h3 className="label">{name}</h3>
+        {(row.height == null || p.evidence === "unverified") && <EvidenceChip kind={row.height == null ? "unavailable" : "unverified"} />}
+      </div>
       <div className="mt-2 min-h-[34px]">
         {row.height != null ? (
           <Prov p={p}>
@@ -55,7 +58,7 @@ function Heights() {
       <Panel title={v.stale ? "Heights at the last reading" : "Heights"} chip={<EvidenceChip kind="observed" />} actions={<span className="text-[12px] text-muted">Read {v.ageS} s ago</span>} id="heights">
         <div className="grid gap-4 md:grid-cols-3">
           <HeightCard name="Head" isHead row={v.head} p={source("eth_blockNumber", at)} meaning="The newest block this RPC has. It can still be replaced." />
-          <HeightCard name="Safe" row={v.safe} p={source("eth_getBlockByNumber(safe)", at)} meaning="The RPC's “safe” tag. This explorer has not confirmed how QMS defines it." />
+          <HeightCard name="Safe" row={v.safe} p={{ ...source("eth_getBlockByNumber(safe)", at), evidence: "unverified", note: "The height is as reported. What “safe” means on QMS is not confirmed." }} meaning="The RPC's “safe” tag. This explorer has not confirmed how QMS defines it." />
           <HeightCard name="Finalized" row={v.finalized} p={source("eth_getBlockByNumber(finalized)", at)} meaning="The RPC's “finalized” tag. This explorer treats blocks at or below it as final." />
         </div>
         <div className="mt-3 space-y-2 text-[12px] text-muted">
@@ -64,7 +67,7 @@ function Heights() {
           {!v.ordered && <DiagnosticNote>These heights are not in the usual order (finalized, safe, head). The RPC may be answered by several nodes.</DiagnosticNote>}
         </div>
       </Panel>
-      <Panel title="Blocks awaiting finality" chip={<EvidenceChip kind="analysis" />} id="awaiting">
+      <Panel title="Blocks awaiting finality" chip={<EvidenceChip kind="calculated" />} id="awaiting">
         {v.awaitingCount == null ? (
           <p className="text-[13px] text-muted">Unavailable: this needs a current head and finalized height.</p>
         ) : v.awaitingCount === 0 ? (
@@ -112,7 +115,7 @@ function Comparison({ rpcFinalized }: { rpcFinalized: number | null }) {
             <span className="text-muted">Unavailable{stats.isError ? `: ${describeError(stats.error)}` : ""}</span>
           )}
         </Field>
-        <Field label="Difference">{rpcFinalized != null && bs != null ? <span className="num">{formatInteger(rpcFinalized - bs)}</span> : <span className="text-muted">Unavailable</span>}</Field>
+        <Field label="Difference" chip={<EvidenceChip kind="calculated" compact />}>{rpcFinalized != null && bs != null ? <span className="num">{formatInteger(rpcFinalized - bs)}</span> : <span className="text-muted">Unavailable</span>}</Field>
       </dl>
       <p className="mt-3 text-[12px] text-muted">The two are read at different times, every 10 and 30 seconds, so a difference of a few blocks is expected. This explorer uses the RPC height.</p>
     </Panel>
@@ -124,7 +127,7 @@ function Lag() {
   const mid = median(lags.map((l) => l.lagMs));
   const points = lagSeries(lags);
   return (
-    <Panel title="Finality lag, measured in this tab" chip={<EvidenceChip kind="analysis" />} id="lag">
+    <Panel title="Finality lag, measured in this tab" chip={<EvidenceChip kind="calculated" />} id="lag">
       {lags.length >= LAG_MIN_SAMPLES && mid != null ? (
         <p>
           <span className="display">{formatDuration(mid)}</span> <span className="text-[13px] text-muted">median of {lags.length} blocks</span>

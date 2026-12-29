@@ -24,7 +24,7 @@ const from = (field: string, fetchedMs: number | null): Provenance => ({
   source: "Blockscout (QMS fork)",
   endpoint: "GET /api/v2/blocks",
   field,
-  evidence: "analysis",
+  evidence: "calculated",
   fetchedMs,
   note: "Added up here over the blocks named above.",
 });
@@ -92,7 +92,7 @@ export function Rewards() {
               {!backfillDone && " Older blocks are still loading."}
             </p>
             <div className="grid gap-4 md:gap-6 xl:grid-cols-12">
-              <Panel title="Reward distribution" chip={<EvidenceChip kind="analysis" />} actions={<PlaceholderBadge />} className="xl:col-span-7" id="distribution">
+              <Panel title="Reward distribution" chip={<EvidenceChip kind="calculated" />} actions={<PlaceholderBadge />} className="xl:col-span-7" id="distribution">
                 <dl>
                   {shares.map((s) => (
                     <Field key={s.label} label={s.label}>
@@ -115,13 +115,13 @@ export function Rewards() {
               </Panel>
               <Panel title="Fees and net issuance" actions={<PlaceholderBadge />} className="xl:col-span-5" id="issuance">
                 <dl>
-                  <Field label="Burnt fees (base fee)" chip={<EvidenceChip kind="analysis" compact />}>
+                  <Field label="Burnt fees (base fee)" chip={<EvidenceChip kind="calculated" compact />}>
                     {t.burntFees != null ? <Amount atto={t.burntFees} /> : <span className="text-muted">Unavailable</span>}
                   </Field>
-                  <Field label="Priority fees (tips)" chip={<EvidenceChip kind="analysis" compact />}>
+                  <Field label="Priority fees (tips)" chip={<EvidenceChip kind="calculated" compact />}>
                     {t.priorityFees != null ? <Amount atto={t.priorityFees} /> : <span className="text-muted">Unavailable</span>}
                   </Field>
-                  <Field label="Net issuance">
+                  <Field label="Net issuance" chip={<EvidenceChip kind="unavailable" compact />}>
                     <span className="text-muted">Unavailable</span>
                   </Field>
                 </dl>
@@ -165,7 +165,7 @@ export function Rewards() {
                 </table>
               </div>
               <p className="mt-3 text-[12px] text-muted">
-                “Equal” means the withdrawals RPC reports in the next block, to the same fee recipient, add up to the new block and proof rewards Blockscout reports. This pattern was observed on Testnet 2. It is not a documented rule.
+                Paid out and the last column are calculated by this explorer; the rest is as reported. “Equal” means the withdrawals RPC reports in the next block, to the same fee recipient, add up to the new block and proof rewards Blockscout reports. This pattern was observed on Testnet 2. It is not a documented rule.
               </p>
             </Panel>
           </>

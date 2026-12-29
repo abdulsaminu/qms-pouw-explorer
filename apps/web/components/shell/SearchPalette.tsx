@@ -60,7 +60,7 @@ export function SearchPalette() {
   }, [parsed]);
 
   const results: Resolved[] = parsed[0]?.kind === "hash" ? (hashResult ? [hashResult] : []) : parsed;
-  const actionable = (r: Resolved) => ("href" in r && !("available" in r && r.available === false)) as boolean;
+  const actionable = (r: Resolved) => "href" in r;
 
   const go = (r: Resolved | undefined) => {
     if (!r || !actionable(r) || !("href" in r)) return;
@@ -108,7 +108,6 @@ export function SearchPalette() {
         <ul id={listId} role="listbox" aria-label="Results" className="max-h-[50vh] overflow-auto py-1">
           {results.map((r, i) => {
             const ok = actionable(r);
-            const note = "note" in r ? r.note : undefined;
             return (
               <li
                 key={`${r.kind}-${r.label}`}
@@ -121,7 +120,6 @@ export function SearchPalette() {
                 className={cx("flex cursor-pointer items-center gap-2 px-4 py-2 text-[14px]", i === sel && "bg-raised", !ok && "cursor-default text-muted")}
               >
                 <span className="flex-1">{r.label}</span>
-                {note && <span className="micro text-muted">{note}</span>}
                 {(r.kind === "tx" || r.kind === "address") && <ExternalLink size={14} strokeWidth={1.5} aria-label="external" />}
               </li>
             );

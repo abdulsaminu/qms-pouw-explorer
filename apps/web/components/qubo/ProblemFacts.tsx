@@ -3,7 +3,7 @@ import type { QuboSummary } from "@qms-pouw/qms-data";
 import type { ReactNode } from "react";
 import type { Provenance } from "@/lib/evidence";
 import { formatInteger } from "@/lib/format";
-import { CopyButton, Hash, Objective, Prov } from "../ui/primitives";
+import { CopyButton, EvidenceChip, Hash, Objective, Prov } from "../ui/primitives";
 import { Field } from "../ui/layout";
 import { SolutionMap } from "../ui/SolutionMap";
 
@@ -40,7 +40,7 @@ export function ProblemFacts({ q, fetchedMs, verification }: { q: QuboSummary; f
             {formatInteger(q.problemSize)} × {formatInteger(q.problemSize)}
           </span>
         </Field>
-        <Field label="Instance hash">
+        <Field label="Instance hash" chip={<EvidenceChip kind="unverified" compact />}>
           <Hash value={q.instanceHash} label="instance hash" />
         </Field>
         <Field label="Beacon slot">

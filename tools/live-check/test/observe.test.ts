@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ArrivalTracker, checkRewardsPage, classify, endWindow, expectedRates, parseDrainSeconds, parseMinutes, startLoop, type Clock, type Observation, type Observer } from "../lib/observe.ts";
+import { MAX_AFTER_CLOSE, ArrivalTracker, checkRewardsPage, classify, endWindow, expectedRates, parseDrainSeconds, parseMinutes, startLoop, type Clock, type Observation, type Observer } from "../lib/observe.ts";
 import { QMS_TESTNET_2, connectBlockSocket, type SocketLike } from "../../../packages/qms-data/src/index.ts";
 
 /** Deterministic clock: time only moves when the test advances it. */
@@ -373,6 +373,11 @@ describe("7. rewards sample page check", () => {
     const r = checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: [100, 99, 97, 96] });
     expect(r).toMatchObject({ ok: true, problems: [], notes: ["heights have gaps"] });
   });
+  it.each([NaN, Infinity, 99.5, -1])("fails a height that is not a whole number: %s", (x) => {
+    expect(checkRewardsPage({ finalized: 100, requestedBlockNumber: 101, pageHeights: [100, x] })).toMatchObject({ ok: false, top: null, problems: [`page height is not a whole number: ${x}`] });
+    expect(checkRewardsPage({ finalized: x, requestedBlockNumber: 101, pageHeights: [100] }).ok).toBe(false);
+    expect(checkRewardsPage({ finalized: 100, requestedBlockNumber: x, pageHeights: [100] }).ok).toBe(false);
+  });
 });
 
 describe("third review 1. intake closes at the deadline", () => {
@@ -466,6 +471,33 @@ describe("third review 1. intake closes at the deadline", () => {
     await ended;
     expect(t.results.map((x) => x.height)).toEqual([300]);
     expect(t.stats.afterCloseArrivals.map((x) => x.height)).toEqual([301]);
+  });
+
+  it("a push source that fails to close does not stop the loop from stopping or the tracker from draining", async () => {
+    const clock = new FakeClock();
+    const t = new ArrivalTracker(makeObserver(clock, () => 40), { maxConcurrent: 12, maxQueued: 24, clock });
+    const loop = idleLoop(clock);
+    t.offer(100, "push");
+    const ended = endWindow({
+      tracker: t,
+      closePushSource: () => {
+        throw new Error("socket is gone");
+      },
+      loop,
+      ...LIMITS,
+      onWindowEnd: () => {},
+    });
+    await clock.advance(200_000);
+    expect(await ended).toMatchObject({ pushCloseError: "socket is gone", loopStop: { timedOut: false }, drain: { timedOut: false, abandoned: 0 } });
+    expect(t.results.map((x) => [x.height, x.outcome])).toEqual([[100, "enriched"]]);
+  });
+
+  it("after-window arrivals are all counted, but only the first ones are kept", () => {
+    const t = new ArrivalTracker(makeObserver(new FakeClock(), () => 1), { maxConcurrent: 1, maxQueued: 1, clock: new FakeClock() });
+    t.closeIntake();
+    for (let i = 0; i < MAX_AFTER_CLOSE + 50; i++) t.offer(i, "push");
+    expect(t.stats.afterClose).toBe(MAX_AFTER_CLOSE + 50);
+    expect(t.stats.afterCloseArrivals).toHaveLength(MAX_AFTER_CLOSE);
   });
 
   it("closeIntake() is idempotent, and drain() after it does not count queued blocks twice", async () => {

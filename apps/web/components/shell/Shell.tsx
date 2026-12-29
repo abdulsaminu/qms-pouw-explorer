@@ -7,14 +7,14 @@ import { useDepth, useFinalized, useHead, useLatestDifficulty, useStats } from "
 import { DEPTH_NOTE, DEPTH_STALE_NOTE, type Depth } from "@/lib/depth";
 import { useLive, type SourceHealth, type SourceKey } from "@/lib/live/store";
 import { formatDuration, formatHeight, formatInteger, utc } from "@/lib/format";
-import { NETWORK_CHIP, STANDIN } from "@/lib/network";
+import { NETWORK_CHIP, REPOSITORY, STANDIN } from "@/lib/network";
 import { EVIDENCE } from "@/lib/evidence";
 import { CellGlyph, cx } from "../ui/primitives";
 import { Notice } from "../ui/layout";
 import { Tip } from "../ui/Tooltip";
 import { SearchPalette, usePalette } from "./SearchPalette";
 import { useHealth } from "@/hooks/hydration";
-import { LATER_STAGE, NAV, isActive } from "./nav";
+import { NAV, isActive } from "./nav";
 
 // ------------------------------------------------------------ wordmark + chips
 
@@ -74,14 +74,6 @@ function NavLink({ item, pathname, className }: { item: (typeof NAV)[number]; pa
       {item.label}
     </>
   );
-  if (!item.available)
-    return (
-      <Tip content={LATER_STAGE} side="bottom">
-        <span tabIndex={0} role="link" aria-disabled="true" aria-label={`${item.label}, ${LATER_STAGE.toLowerCase()}`} className={cx("inline-flex h-14 cursor-not-allowed items-center gap-1.5 whitespace-nowrap px-2.5 text-[14px] text-faint", className)}>
-          {content}
-        </span>
-      </Tip>
-    );
   return (
     <Link
       href={item.href}
@@ -121,18 +113,11 @@ function MoreMenu({ pathname }: { pathname: string }) {
       </button>
       {open && (
         <div className="absolute left-0 top-full z-40 w-52 rounded-[6px] border border-line-strong bg-surface py-1" style={{ boxShadow: "var(--popover-shadow)" }}>
-          {rest.map((i) =>
-            i.available ? (
-              <Link key={i.href} href={i.href} onClick={() => setOpen(false)} aria-current={isActive(pathname, i.href) ? "page" : undefined} className="block px-3 py-2 text-[14px] text-text hover:bg-raised hover:no-underline">
-                {i.label}
-              </Link>
-            ) : (
-              <span key={i.href} aria-disabled="true" className="flex items-center justify-between px-3 py-2 text-[14px] text-faint">
-                {i.label}
-                <span className="micro">Later stage</span>
-              </span>
-            ),
-          )}
+          {rest.map((i) => (
+            <Link key={i.href} href={i.href} onClick={() => setOpen(false)} aria-current={isActive(pathname, i.href) ? "page" : undefined} className="block px-3 py-2 text-[14px] text-text hover:bg-raised hover:no-underline">
+              {i.label}
+            </Link>
+          ))}
         </div>
       )}
     </div>
@@ -204,7 +189,7 @@ function HealthDot({ k, label, h }: { k: SourceKey; label: string; h: SourceHeal
           {h.lastOkMs && <div className="text-muted">last success {utc(Math.floor(h.lastOkMs / 1000))}</div>}
           {h.status === "down" && h.lastError && <div className="text-muted">{h.lastError}</div>}
           <div className="text-muted">{ROLE_TEXT[role]}</div>
-          <div className="text-muted">The full source table arrives with the About &amp; data page.</div>
+          <div className="text-muted">All sources are listed on the Data sources page.</div>
         </div>
       }
     >
@@ -380,16 +365,14 @@ function Footer() {
     <footer className="mt-12 border-t border-line pb-24 lg:pb-0">
       <div className="mx-auto max-w-[1424px] px-4 py-6 md:px-6 xl:px-8">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted">
-          <span className="text-muted" title={LATER_STAGE}>
-            About &amp; data <span className="micro">(later stage)</span>
-          </span>
+          <Link href="/data">Data sources</Link>
           <button type="button" className="text-muted hover:text-text" aria-expanded={legend} aria-controls="evidence-legend" onClick={() => setLegend(!legend)}>
-            Evidence classes
+            Evidence labels
           </button>
           <span className="text-text">Independent project, not affiliated with QMS Network</span>
-          <span className="text-muted" title="The repository is not public yet">
-            GitHub <span className="micro">(not yet public)</span>
-          </span>
+          <a href={REPOSITORY} target="_blank" rel="noreferrer noopener">
+            Source code
+          </a>
           <span>Reward amounts are Testnet 2 placeholders</span>
         </div>
         {legend && (
@@ -431,7 +414,7 @@ function Shortcuts() {
       }
       if (Date.now() - g < 1000) {
         g = 0;
-        const item = NAV.find((n) => n.key === e.key && n.available);
+        const item = NAV.find((n) => n.key === e.key);
         if (item) router.push(item.href);
       }
     };

@@ -89,8 +89,8 @@ function Result({ job }: { job: Extract<VerificationJob, { status: "done" }> }) 
       {r.outcome === "mismatch" && <p className="text-[13px] text-muted">The recomputed objective differs from the value the QUBO service reports.</p>}
       <dl>
         <Value label="Reported" chip={<EvidenceChip kind="observed" compact />} v={r.reported} />
-        <Value label="Recomputed" chip={<EvidenceChip kind="analysis" compact />} v={r.computed} />
-        <Value label="Difference" chip={<EvidenceChip kind="analysis" compact />} v={r.difference} />
+        <Value label="Recomputed" chip={<EvidenceChip kind="calculated" compact />} v={r.computed} />
+        <Value label="Difference" chip={<EvidenceChip kind="calculated" compact />} v={r.difference} />
       </dl>
       <details className="text-[13px]" open={r.outcome === "could_not_verify"}>
         <summary className="cursor-pointer text-accent">Checks</summary>

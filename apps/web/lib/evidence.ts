@@ -1,15 +1,14 @@
 /**
- * Evidence classes (Phase 3, section 1). Every claim that is not a protocol
- * rule carries one, so a reader can tell a QMS rule from an observation or
- * from this explorer's own analysis.
+ * Evidence labels: how this explorer knows what it shows. There are exactly
+ * four. None of them says that a value is a QMS protocol rule.
  */
-export type Evidence = "protocol" | "observed" | "analysis" | "unconfirmed";
+export type Evidence = "observed" | "calculated" | "unavailable" | "unverified";
 
 export const EVIDENCE: Record<Evidence, { glyph: string; word: string; full: string }> = {
-  protocol: { glyph: "◆", word: "Protocol", full: "Protocol rule: documented by QMS or enforced by the chain" },
-  observed: { glyph: "◇", word: "Observed", full: "Observed: reported by a QMS data source; not a documented rule" },
-  analysis: { glyph: "ƒ", word: "Analysis", full: "Explorer analysis: calculated by this explorer from reported data" },
-  unconfirmed: { glyph: "?", word: "Unconfirmed", full: "Unconfirmed: meaning not established from QMS documentation" },
+  observed: { glyph: "◇", word: "Observed", full: "Observed: reported by a QMS data source; shown as reported" },
+  calculated: { glyph: "ƒ", word: "Calculated", full: "Calculated: worked out by this explorer from reported data" },
+  unavailable: { glyph: "–", word: "Unavailable", full: "Unavailable: no source reports it, or the source did not answer" },
+  unverified: { glyph: "?", word: "Unverified", full: "Unverified: shown as reported; this explorer has not checked it or confirmed what it means" },
 };
 
 export interface Provenance {

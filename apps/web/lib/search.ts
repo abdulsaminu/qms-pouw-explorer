@@ -8,10 +8,8 @@ export type SearchResult =
   | { kind: "qubo"; height: number; label: string; href: string }
   | { kind: "hash"; hash: string; label: string }
   | { kind: "address"; address: string; label: string; href: string; external: true }
-  | { kind: "page"; label: string; href: string; available: boolean; note?: string }
+  | { kind: "page"; label: string; href: string }
   | { kind: "none"; label: string };
-
-const LATER = "Available in a later stage";
 
 export function parseSearch(raw: string): SearchResult[] {
   const q = raw.trim();
@@ -41,13 +39,12 @@ export function parseSearch(raw: string): SearchResult[] {
 
 /** Command-palette entries shown with an empty query. */
 export const PALETTE_PAGES: SearchResult[] = [
-  { kind: "page", label: "Overview", href: "/", available: true },
-  { kind: "page", label: "Blocks", href: "/blocks", available: true },
-  { kind: "page", label: "Latest block", href: "/block/latest", available: true },
-  { kind: "page", label: "Latest finalized block", href: "/block/finalized", available: true },
-  { kind: "page", label: "QUBO Explorer", href: "/qubo", available: true },
-  { kind: "page", label: "Verify a QUBO file", href: "/qubo/verify", available: false, note: LATER },
-  { kind: "page", label: "Mining", href: "/network/mining", available: false, note: LATER },
-  { kind: "page", label: "Rewards", href: "/network/rewards", available: true },
-  { kind: "page", label: "Finality", href: "/network/finality", available: true },
+  { kind: "page", label: "Overview", href: "/" },
+  { kind: "page", label: "Blocks", href: "/blocks" },
+  { kind: "page", label: "Latest block", href: "/block/latest" },
+  { kind: "page", label: "Latest finalized block", href: "/block/finalized" },
+  { kind: "page", label: "QUBO Explorer", href: "/qubo" },
+  { kind: "page", label: "Rewards", href: "/network/rewards" },
+  { kind: "page", label: "Finality", href: "/network/finality" },
+  { kind: "page", label: "Data sources", href: "/data" },
 ];

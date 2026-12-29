@@ -124,7 +124,7 @@ export function WhatIsThis() {
           </li>
         ))}
       </ol>
-      <p className="mt-4 text-[13px] text-muted">How QUBO mining works: Learn page arrives in a later stage.</p>
+      <p className="mt-4 text-[13px] text-muted"><Link href="/data">Where the data comes from, and what is checked</Link></p>
     </Panel>
   );
 }

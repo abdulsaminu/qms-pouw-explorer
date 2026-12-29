@@ -81,7 +81,7 @@ export function NetworkTiles() {
         className="w-[85%] shrink-0 snap-start md:w-auto"
         label="Reward allocation"
         href="/network/rewards"
-        chip="analysis"
+        chip="calculated"
         badge={<PlaceholderBadge />}
         figure={
           empty ? (
@@ -118,7 +118,7 @@ export function NetworkTiles() {
         className="w-[85%] shrink-0 snap-start md:w-auto"
         label="Finality lag"
         href="/network/finality"
-        chip="analysis"
+        chip="calculated"
         figure={
           lags.length >= LAG_MIN_SAMPLES && lagMedian != null ? (
             <span className="flex items-baseline gap-2">

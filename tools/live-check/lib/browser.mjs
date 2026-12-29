@@ -20,7 +20,8 @@ export function isQmsHost(host, synthetic) {
 /** The same for a URL (http, https, ws or wss). False if it cannot be parsed. */
 export function isQmsUrl(url, synthetic) {
   try {
-    return isQmsHost(new URL(url).host, synthetic);
+    const u = new URL(url);
+    return ["http:", "https:", "ws:", "wss:"].includes(u.protocol) && isQmsHost(u.host, synthetic);
   } catch {
     return false;
   }

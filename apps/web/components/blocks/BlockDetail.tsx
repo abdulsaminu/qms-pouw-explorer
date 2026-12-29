@@ -26,7 +26,7 @@ const TABS = [
 type TabId = (typeof TABS)[number]["id"];
 
 const P = {
-  rpc: (field: string, fetchedMs: number | null, endpoint = "eth_getBlockByNumber"): Provenance => ({ source: "RPC", endpoint, field, evidence: "protocol", fetchedMs }),
+  rpc: (field: string, fetchedMs: number | null, endpoint = "eth_getBlockByNumber"): Provenance => ({ source: "RPC", endpoint, field, evidence: "observed", fetchedMs }),
   bs: (field: string, fetchedMs: number | null, evidence: Provenance["evidence"] = "observed", note?: string): Provenance => ({ source: "Blockscout (QMS fork)", endpoint: "GET /api/v2/blocks/{n}", field, evidence, fetchedMs, ...(note ? { note } : {}) }),
 };
 
@@ -136,8 +136,8 @@ function OverviewTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
               (<RelativeTime unix={b.timestamp} />)
             </span>
           </Field>
-          <Field label="Finality" chip={<EvidenceChip kind="protocol" compact />}>
-            <Prov p={{ ...P.rpc("finalized tag", d.fetched.finalized, "eth_getBlockByNumber(finalized)"), note: "A block is finalized when its height is at or below the RPC finalized tag." }}>
+          <Field label="Finality" chip={<EvidenceChip kind="calculated" compact />}>
+            <Prov p={{ ...P.rpc("finalized tag", d.fetched.finalized, "eth_getBlockByNumber(finalized)"), evidence: "calculated", note: "A block is finalized when its height is at or below the RPC finalized tag." }}>
               <FinalityBadge finalized={b.finality === "finalized"} known={d.finalityKnown} />
             </Prov>
           </Field>
@@ -162,7 +162,7 @@ function OverviewTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
       </Panel>
       <div className="flex min-w-0 flex-col gap-4 md:gap-6 xl:col-span-5">
         {b.mismatch && <Mismatch title="Sources disagree about this block" items={mismatchItems(b)} />}
-        <Panel title="Cross-checks" chip={<EvidenceChip kind="analysis" />} as="div">
+        <Panel title="Cross-checks" chip={<EvidenceChip kind="calculated" />} as="div">
           {b.checks.length === 0 ? (
             d.bsQ.isError && !d.indexing ? null : <p className="text-[13px] text-muted">Waiting for Blockscout.</p>
           ) : (
@@ -203,8 +203,8 @@ function MiningTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
                 <span className="num">{formatInteger(b.mining!.difficulty)}</span>
               </Prov>
             </Field>
-            <Field label="Nonce" chip={<EvidenceChip kind="unconfirmed" compact />}>
-              <Prov p={P.bs("nonce", d.fetched.blockscout, "unconfirmed", "Winning nonce value as reported. Its meaning within the PoUW search is not established from QMS documentation.")}>
+            <Field label="Nonce" chip={<EvidenceChip kind="unverified" compact />}>
+              <Prov p={P.bs("nonce", d.fetched.blockscout, "unverified", "Winning nonce value as reported. Its meaning within the PoUW search is not established from QMS documentation.")}>
                 <span className="num">{formatInteger(b.mining!.nonceValue)}</span>
               </Prov>
             </Field>
@@ -305,7 +305,7 @@ function ReconciliationStrip({ b, next, nextState }: { b: PoUWBlock; next: Withd
       <div className="mt-4 space-y-2">
         {rec.result === "match" && (
           <p className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
-            <EvidenceChip kind="observed" />
+            <EvidenceChip kind="calculated" />
             Withdrawals in block {formatHeight(b.height + 1)} equal the new block and proof shares of block {formatHeight(b.height)} ({formatAmount(rec.expected!)} QMS).
           </p>
         )}
@@ -367,10 +367,10 @@ function RewardsTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
               </Prov>
               <span className="ml-2 text-[12px] text-muted">not paid out</span>
             </Field>
-            <Field label="Gross reward allocation" chip={<EvidenceChip kind="analysis" compact />}>
+            <Field label="Gross reward allocation" chip={<EvidenceChip kind="calculated" compact />}>
               <Amount atto={r.grossAllocation} />
             </Field>
-            <Field label="Paid-out allocation" chip={<EvidenceChip kind="analysis" compact />}>
+            <Field label="Paid-out allocation" chip={<EvidenceChip kind="calculated" compact />}>
               <Amount atto={r.paidOut} />
             </Field>
           </dl>
@@ -380,7 +380,7 @@ function RewardsTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
             <Field label="Priority fees (tips)">{r.priorityFees != null ? <Amount atto={r.priorityFees} /> : <span className="text-muted">—</span>}</Field>
           </dl>
         </Panel>
-        <Panel title="Reconciliation" chip={<EvidenceChip kind="observed" />} className="xl:col-span-7" as="div">
+        <Panel title="Reconciliation" chip={<EvidenceChip kind="calculated" />} className="xl:col-span-7" as="div">
           <ReconciliationStrip b={b} next={d.nextQ.data?.withdrawals ?? null} nextState={nextState} />
         </Panel>
       </div>

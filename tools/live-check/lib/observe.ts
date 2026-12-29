@@ -181,9 +181,13 @@ export interface TrackerStats {
    * the measurement: never observed, and in none of the counts above.
    */
   afterClose: number;
+  /** The first `MAX_AFTER_CLOSE` of them; `afterClose` counts all. */
   afterCloseArrivals: { height: number; at: number; source: Source }[];
   maxInFlightSeen: number;
 }
+
+/** After-window arrivals kept with their details. */
+export const MAX_AFTER_CLOSE = 100;
 
 export class ArrivalTracker {
   readonly results: Observation[] = [];
@@ -234,7 +238,7 @@ export class ArrivalTracker {
   offer(height: number, source: "push" | "poll"): "started" | "queued" | "duplicate" | "dropped" | "closed" {
     if (this.closed) {
       this.stats.afterClose++;
-      this.stats.afterCloseArrivals.push({ height, at: this.clock.now(), source });
+      if (this.stats.afterCloseArrivals.length < MAX_AFTER_CLOSE) this.stats.afterCloseArrivals.push({ height, at: this.clock.now(), source });
       return "closed";
     }
     if (this.seen.has(height)) {
@@ -351,7 +355,8 @@ export class ArrivalTracker {
  *  1. close the tracker's intake: the deadline. Later arrivals, from either
  *     source, are recorded as after-window arrivals and nothing else;
  *  2. report the deadline (`onWindowEnd`), in the same synchronous step;
- *  3. close the push source;
+ *  3. close the push source. If that throws, the steps below still run and
+ *     the error is returned as `pushCloseError`;
  *  4. stop the polling loop, waiting at most `loopStopMs` for its cycle;
  *  5. drain the observations accepted before the deadline.
  * Bounded by `loopStopMs + drainMs + abortGraceMs`.
@@ -366,10 +371,15 @@ export async function endWindow(o: {
   onWindowEnd: (at: { inFlight: number; queued: number }) => void;
 }) {
   o.onWindowEnd(o.tracker.closeIntake());
-  o.closePushSource();
+  let pushCloseError: string | null = null;
+  try {
+    o.closePushSource();
+  } catch (e) {
+    pushCloseError = e instanceof Error ? e.message : String(e);
+  }
   const loopStop = await o.loop.stop(o.loopStopMs);
   const drain = await o.tracker.drain(o.drainMs, { abortGraceMs: o.abortGraceMs });
-  return { loopStop, drain };
+  return { loopStop, drain, pushCloseError };
 }
 
 /**
@@ -424,9 +434,14 @@ export function expectedRates(p: { blocksPerMin: number; enrichChecksPerBlock: n
  *
  * Contract (`ok`): the page is not empty, its first height is exactly the
  * finalized height, and heights are strictly descending. So nothing on it is
- * above finalized. A hole further down the page is noted, not failed.
+ * above finalized. Every number must be a whole, non-negative one; if not,
+ * nothing else is checked. A hole further down the page is noted, not failed.
  */
 export function checkRewardsPage(p: { finalized: number; requestedBlockNumber: number; pageHeights: readonly number[] }) {
+  const whole = (x: number) => Number.isSafeInteger(x) && x >= 0;
+  const bad = [["finalized height", p.finalized] as const, ["requested block number", p.requestedBlockNumber] as const, ...p.pageHeights.map((x) => ["page height", x] as const)].filter(([, x]) => !whole(x));
+  if (bad.length)
+    return { requestedBlockNumber: p.requestedBlockNumber, finalized: p.finalized, top: null, bottom: null, count: p.pageHeights.length, descending: false, contiguous: false, aboveFinalized: 0, ok: false, problems: bad.map(([name, x]) => `${name} is not a whole number: ${String(x)}`), notes: [] as string[] };
   const h = p.pageHeights;
   const top = h.length ? Math.max(...h) : null;
   const bottom = h.length ? Math.min(...h) : null;

@@ -486,6 +486,10 @@ describe("analyse(): browser run", () => {
     expect(isQmsHost("127.0.0.1:85990", true)).toBe(false);
     expect(isQmsUrl("not a url", true)).toBe(false);
   });
+  it("only http, https, ws and wss URLs count as QMS", () => {
+    for (const s of ["http", "https", "ws", "wss"]) expect(isQmsUrl(`${s}://testnet.qmsscan.io/x`, false)).toBe(true);
+    for (const s of ["ftp", "file", "blob", "custom"]) expect(isQmsUrl(`${s}://testnet.qmsscan.io/x`, false)).toBe(false);
+  });
   it("an empty directory is not a complete run", () => {
     const r = run({});
     expect(r.status).toBe("incomplete");

@@ -53,7 +53,7 @@ export function EvidenceChip({ kind, compact = false }: { kind: Evidence; compac
         role="img"
         className={cx(
           "micro inline-flex h-5 items-center gap-1 rounded-[4px] border px-1.5 align-middle",
-          kind === "analysis" ? "border-accent/40 bg-accent/10 text-accent" : "border-line bg-transparent text-muted",
+          kind === "calculated" ? "border-accent/40 bg-accent/10 text-accent" : "border-line bg-transparent text-muted",
         )}
         aria-label={e.full}
       >
