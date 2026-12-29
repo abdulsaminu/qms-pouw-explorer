@@ -21,7 +21,7 @@ function HeightCard({ name, meaning, row, p, isHead = false }: { name: string; m
     <section aria-label={name} className="min-w-0 rounded-[4px] border border-line p-4">
       <div className="flex items-center gap-2">
         <h3 className="label">{name}</h3>
-        {(row.height == null || p.evidence === "unverified") && <EvidenceChip kind={row.height == null ? "unavailable" : "unverified"} />}
+        {(row.height == null || p.evidence === "unverified") && <EvidenceChip kind={row.height == null ? "unavailable" : "unverified"} compact={row.height == null} />}
       </div>
       <div className="mt-2 min-h-[34px]">
         {row.height != null ? (
