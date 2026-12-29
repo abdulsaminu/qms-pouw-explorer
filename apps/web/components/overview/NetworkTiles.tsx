@@ -20,7 +20,7 @@ function Tile({ label, chip, badge, figure, children, caption, className, href }
         <EvidenceChip kind={chip} compact />
         {badge}
         {href && (
-          <Link href={href} className="ml-auto text-[12px]" aria-label={`${label}: open the full page`}>
+          <Link href={href} className="ml-auto text-[12px]" aria-label={`More about ${label.toLowerCase()}`}>
             More
           </Link>
         )}

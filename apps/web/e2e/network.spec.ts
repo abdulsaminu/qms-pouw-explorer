@@ -110,7 +110,7 @@ test("reached from the menu, Overview, search and the phone tab bar", async ({ p
   await nav.getByRole("link", { name: "Finality" }).click();
   await expect(page).toHaveURL(/\/network\/finality$/);
   await page.goto("/");
-  await page.getByRole("link", { name: "Reward allocation: open the full page" }).click();
+  await page.getByRole("link", { name: "More about reward allocation" }).click();
   await expect(page).toHaveURL(/\/network\/rewards$/);
   await page.keyboard.press("Control+k");
   await page.getByRole("option", { name: "Finality" }).click();
