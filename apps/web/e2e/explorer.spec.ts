@@ -18,7 +18,7 @@ test.describe("Overview", () => {
     // Stream: 12 rows on desktop, newest first.
     const rows = page.locator("#stream tbody tr");
     await expect(rows).toHaveCount(12);
-    const heights = await rows.locator("td:first-child a").allInnerTexts();
+    const heights = await rows.locator("td:first-child a.num").allInnerTexts();
     const n = heights.map((h) => Number(h.replace(/,/g, "")));
     expect([...n].sort((a, b) => b - a)).toEqual(n);
     // Tiles and footer
@@ -38,7 +38,7 @@ test.describe("Overview", () => {
     await page.goto("/");
     const pending = page.locator("#stream tbody tr", { hasText: /Pending ·/ }).first();
     await expect(pending).toBeVisible({ timeout: 30_000 });
-    const height = await pending.locator("td:first-child a").innerText();
+    const height = await pending.locator("td:first-child a.num").innerText();
     const row = page.locator("#stream tbody tr", { hasText: height });
     // Enrichment arrives 5–50 s after the block (stand-in); re-checks at +10/+20/+40/+60 s and on new heads.
     await expect(row.getByText(/^\d,\d{3}$/)).toBeVisible({ timeout: 75_000 });
@@ -81,10 +81,10 @@ test.describe("Blocks", () => {
     await expect(rows).toHaveCount(50, { timeout: 20_000 });
     for (const h of ["Height", "Age", "Miner", "Txs", "Gas used", "Difficulty", "Reward", "Finality", "Lifecycle"])
       await expect(page.getByRole("columnheader", { name: new RegExp(`^${h}`) })).toBeVisible();
-    const lastTop = Number((await rows.last().locator("td:first-child a").innerText()).replace(/,/g, ""));
+    const lastTop = Number((await rows.last().locator("td:first-child a.num").innerText()).replace(/,/g, ""));
     await page.getByRole("link", { name: "Older" }).click();
     await expect(page).toHaveURL(/\/blocks\?cursor=\d+/);
-    await expect(rows.first().locator("td:first-child a")).toHaveText((lastTop - 1).toLocaleString("en-US"));
+    await expect(rows.first().locator("td:first-child a.num")).toHaveText((lastTop - 1).toLocaleString("en-US"));
     await page.getByLabel("Jump to height").fill("179949");
     await page.getByRole("button", { name: "Go" }).click();
     await expect(page).toHaveURL(/\/block\/179949$/);
@@ -159,7 +159,7 @@ test.describe("Search and shell", () => {
     const box = page.getByRole("combobox", { name: "Search" });
     await expect(box).toBeFocused();
     await box.fill("179949");
-    await expect(page.getByRole("option", { name: /QUBO problem for block 179,949/ })).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("option", { name: /QUBO problem for block 179,949/ })).toHaveAttribute("aria-disabled", "false");
     await box.press("Enter");
     await expect(page).toHaveURL(/\/block\/179949$/);
     // Block hash → block page (one Blockscout lookup)

@@ -5,7 +5,7 @@
  */
 export type SearchResult =
   | { kind: "block"; height: number; label: string; href: string }
-  | { kind: "qubo"; height: number; label: string; href: string; available: false; note: string }
+  | { kind: "qubo"; height: number; label: string; href: string }
   | { kind: "hash"; hash: string; label: string }
   | { kind: "address"; address: string; label: string; href: string; external: true }
   | { kind: "page"; label: string; href: string; available: boolean; note?: string }
@@ -20,7 +20,7 @@ export function parseSearch(raw: string): SearchResult[] {
   if (qubo) {
     const h = Number(qubo[1]);
     return [
-      { kind: "qubo", height: h, label: `QUBO problem for block ${h.toLocaleString("en-US")}`, href: `/qubo/${h}`, available: false, note: LATER },
+      { kind: "qubo", height: h, label: `QUBO problem for block ${h.toLocaleString("en-US")}`, href: `/qubo/${h}` },
       { kind: "block", height: h, label: `Block ${h.toLocaleString("en-US")}`, href: `/block/${h}` },
     ];
   }
@@ -30,7 +30,7 @@ export function parseSearch(raw: string): SearchResult[] {
     if (!Number.isSafeInteger(h)) return [{ kind: "none", label: "Height out of range" }];
     return [
       { kind: "block", height: h, label: `Block ${h.toLocaleString("en-US")}`, href: `/block/${h}` },
-      { kind: "qubo", height: h, label: `QUBO problem for block ${h.toLocaleString("en-US")}`, href: `/qubo/${h}`, available: false, note: LATER },
+      { kind: "qubo", height: h, label: `QUBO problem for block ${h.toLocaleString("en-US")}`, href: `/qubo/${h}` },
     ];
   }
   if (/^0x[0-9a-fA-F]{64}$/.test(q)) return [{ kind: "hash", hash: q.toLowerCase(), label: "Look up block or transaction hash" }];
@@ -45,7 +45,7 @@ export const PALETTE_PAGES: SearchResult[] = [
   { kind: "page", label: "Blocks", href: "/blocks", available: true },
   { kind: "page", label: "Latest block", href: "/block/latest", available: true },
   { kind: "page", label: "Latest finalized block", href: "/block/finalized", available: true },
-  { kind: "page", label: "QUBO Explorer", href: "/qubo", available: false, note: LATER },
+  { kind: "page", label: "QUBO Explorer", href: "/qubo", available: true },
   { kind: "page", label: "Verify a QUBO file", href: "/qubo/verify", available: false, note: LATER },
   { kind: "page", label: "Mining", href: "/network/mining", available: false, note: LATER },
   { kind: "page", label: "Rewards", href: "/network/rewards", available: false, note: LATER },

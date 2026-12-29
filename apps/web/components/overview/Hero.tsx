@@ -32,20 +32,14 @@ export function Hero() {
         <Unavailable reason={describeError(fin.error)} onRetry={() => void fin.refetch()} />
       ) : (
         <div className="grid gap-6 md:grid-cols-[240px_1fr]">
-          {/* Matrix thumbnail: deferred with the heatmap renderer (see Step 4 report, deviation D2). */}
           <div className="flex flex-col gap-2">
-            <div
-              className="relative flex w-full flex-col max-md:h-28 max-md:flex-row max-md:gap-4 max-md:text-left md:aspect-square md:max-w-[240px] items-center justify-center gap-3 rounded-[2px] border border-dashed border-line-strong p-4 text-center"
-              aria-label="Matrix preview not loaded"
-              role="img"
+            <Link
+              href={h != null ? `/qubo/${h}` : "/qubo"}
+              className="relative flex w-full flex-col max-md:h-28 max-md:flex-row max-md:gap-4 max-md:text-left md:aspect-square md:max-w-[240px] items-center justify-center gap-3 rounded-[2px] border border-line-strong p-4 text-center hover:bg-raised"
             >
               <CellGlyph size={36} />
-              <p className="text-[12px] text-muted">
-                1,024 × 1,024 coefficient matrix.
-                <br />
-                Matrix preview arrives with the QUBO Explorer stage.
-              </p>
-            </div>
+              <span className="text-[12px]">Open the 1,024 × 1,024 coefficient matrix</span>
+            </Link>
             {s ? (
               <div className="text-[12px] text-muted">
                 Instance <Hash value={s.instanceHash} label="instance hash" />
@@ -88,7 +82,7 @@ export function Hero() {
               <div className="mt-auto space-y-3">
                 <VerifyPanel key={h} meta={meta.data.raw} onStart={() => setPinned(h)} />
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
-                  <Link href={`/block/${h}?tab=mining`}>Problem and mining details</Link>
+                  <Link href={`/block/${h}?tab=mining`}>Mining details</Link>
                   {pinned != null && latest != null && latest > pinned && (
                     <button
                       type="button"

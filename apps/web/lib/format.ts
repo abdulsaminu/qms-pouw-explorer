@@ -13,6 +13,13 @@ export function formatHeight(h: number | bigint): string {
   return group(BigInt(h).toString());
 }
 
+/** A height from a URL segment, or null when it is not one. */
+export function parseHeight(raw: string): number | null {
+  if (!/^\d{1,12}$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
 /** Integer with comma groups and a true minus sign. */
 export function formatInteger(v: bigint | number): string {
   const b = BigInt(v);

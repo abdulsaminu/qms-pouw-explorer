@@ -5,6 +5,10 @@
  *
  *   node tools/live-check/verify.mjs --url http://127.0.0.1:3100 --out live-results/x [--blocks 180000,190000] [--count 3]
  *
+ * With --page qubo it uses the QUBO page instead of the block page, and also
+ * compares the 64 coefficients and the range shown with the matrix file
+ * downloaded here directly from QMS.
+ *
  * Without --blocks it takes --count (1 to 10) heights spaced back from the
  * current finalized block. Each block downloads one matrix (about 4.3 MB).
  *
@@ -20,6 +24,7 @@ import { chromium } from "../../node_modules/playwright/index.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 const RPC = "https://rpc.testnet.qms.finance";
 const QMS = "https://testnet.qmsscan.io";
@@ -38,6 +43,8 @@ const out = arg("out", "");
 const count = Number(arg("count", "3"));
 if (!/^https?:\/\//.test(base) || !out) fail("--url and --out are required");
 if (!Number.isInteger(count) || count < 1 || count > 10) fail("--count must be 1 to 10");
+const view = arg("page", "block");
+if (!["block", "qubo"].includes(view)) fail("--page must be block or qubo");
 const local = ["127.0.0.1", "localhost"].includes(new URL(base).hostname);
 
 async function rpc(method, params) {
@@ -61,6 +68,7 @@ const run = {
   data: "LIVE",
   target: local ? "local build" : "deployment",
   url: base,
+  page: view,
   toolCommit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname }).toString().trim(),
   startedAt: new Date().toISOString(),
   genesis,
@@ -71,6 +79,22 @@ const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypas
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", ...(proxy ? { proxy } : {}) });
 const digits = (s) => s.replace(/\u2212/g, "-").replace(/[^\d-]/g, "");
 
+/** Range and first 8 × 8 coefficients, read from the file's text without the explorer's engine. */
+async function directMatrix(height) {
+  const res = await fetch(`${QMS}/v1/blocks/${height}/qubo/instance`);
+  if (!res.ok) throw new Error(`QMS answered ${res.status} for the matrix of ${height}`);
+  const [size, ...values] = gunzipSync(Buffer.from(await res.arrayBuffer())).toString("latin1").split("\n").filter((l) => l.trim() && !l.startsWith("%"));
+  const n = Number(size.trim().split(/\s+/)[0]);
+  const v = values.map((x) => BigInt(x.trim()));
+  if (v.length !== (n * (n + 1)) / 2) throw new Error(`matrix of ${height}: ${v.length} values for n = ${n}`);
+  const at = (i, j) => v[Math.min(i, j) * n - (Math.min(i, j) * (Math.min(i, j) - 1)) / 2 + Math.abs(i - j)];
+  return {
+    min: String(v.reduce((a, x) => (x < a ? x : a))),
+    max: String(v.reduce((a, x) => (x > a ? x : a))),
+    cells: Array.from({ length: 64 }, (_, k) => String(at(Math.floor(k / 8), k % 8))),
+  };
+}
+
 for (const height of blocks) {
   const rec = { height, pass: false };
   const page = await browser.newPage({ viewport: { width: 1280, height: 1200 } });
@@ -80,7 +104,7 @@ for (const height of blocks) {
   try {
     const direct = await (await fetch(`${QMS}/v1/blocks/${height}/qubo`)).json();
     rec.reportedByQms = direct.objective_value;
-    await page.goto(`${base}/block/${height}?tab=mining`);
+    await page.goto(view === "qubo" ? `${base}/qubo/${height}` : `${base}/block/${height}?tab=mining`);
     const button = page.getByRole("button", { name: "Verify in your browser" });
     await button.waitFor({ timeout: 60_000 });
     if (await page.getByText("Synthetic data.").count()) throw new Error("the page is a stand-in build, not live");
@@ -97,7 +121,19 @@ for (const height of blocks) {
     rec.reportedOnPage = await value("Reported");
     rec.recomputedOnPage = await value("Recomputed");
     rec.pass = /Objective verified$/.test(rec.shown ?? "") && rec.reportedOnPage === rec.reportedByQms && rec.recomputedOnPage === rec.reportedByQms;
+    if (view === "qubo") {
+      const want = await directMatrix(height);
+      const area = page.locator("#coefficients");
+      const shown = {
+        min: digits((await area.locator("dl > div", { hasText: "Smallest" }).locator("dd").textContent()) ?? ""),
+        max: digits((await area.locator("dl > div", { hasText: "Largest" }).locator("dd").textContent()) ?? ""),
+        cells: (await area.locator("tbody td").allTextContents()).map(digits),
+      };
+      rec.coefficients = { compared: want.cells.length, equal: want.cells.filter((x, i) => x === shown.cells[i]).length, min: want.min, max: want.max, rangeEqual: want.min === shown.min && want.max === shown.max };
+      rec.pass &&= shown.cells.length === want.cells.length && rec.coefficients.equal === want.cells.length && rec.coefficients.rangeEqual;
+    }
   } catch (e) {
+    rec.pass = false;
     rec.error = e instanceof Error ? e.message : String(e);
   }
   await page.screenshot({ path: join(out, `verify-${height}.png`), fullPage: true }).catch(() => {});

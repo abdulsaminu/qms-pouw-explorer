@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { parseSearch } from "@/lib/search";
 
 describe("search resolves by pattern", () => {
-  it("integer → block, with the QUBO page as a secondary (later stage) result", () => {
+  it("integer → block, with the QUBO page as a secondary result", () => {
     const r = parseSearch("179949");
     expect(r[0]).toMatchObject({ kind: "block", height: 179949, href: "/block/179949" });
-    expect(r[1]).toMatchObject({ kind: "qubo", available: false });
+    expect(r[1]).toMatchObject({ kind: "qubo", href: "/qubo/179949" });
     expect(parseSearch("179,949")[0]).toMatchObject({ kind: "block", height: 179949 });
   });
   it("q123 and 'qubo 123' → QUBO problem", () => {

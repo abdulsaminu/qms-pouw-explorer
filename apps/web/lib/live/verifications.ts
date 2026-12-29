@@ -1,7 +1,7 @@
 "use client";
 import { create } from "zustand";
 import { genesisKey, type RawQuboMeta } from "@qms-pouw/qms-data";
-import type { VerificationResult } from "@qms-pouw/qubo-engine";
+import type { QuboInstance, VerificationResult } from "@qms-pouw/qubo-engine";
 import { NETWORK } from "../network";
 import { VerifyFailure, type VerifyProgress, type VerifyRunner } from "../verification";
 import { useLive } from "./store";
@@ -23,6 +23,8 @@ export const verificationId = (m: RawQuboMeta): string =>
 interface VerificationState {
   /** This session only, by height. Nothing is stored or sent anywhere. */
   jobs: Record<number, VerificationJob>;
+  /** The last matrix that passed its checks. Only one is kept: each takes about 4 MB of memory. */
+  matrix: { id: string; instance: QuboInstance } | null;
   start(meta: RawQuboMeta): Promise<void>;
   cancel(): void;
   clear(): void;
@@ -47,6 +49,7 @@ export function createVerifications(run: VerifyRunner, onReset: (detail: string)
     };
     return {
       jobs: {},
+      matrix: null,
       async start(meta) {
         const id = verificationId(meta);
         const height = meta.block_number;
@@ -58,11 +61,14 @@ export function createVerifications(run: VerifyRunner, onReset: (detail: string)
         const current = () => active === me;
         put({ status: "running", id, height, progress: { phase: "connecting", bytes: 0, totalBytes: null } });
         try {
-          const { result, bytes } = await run(meta, {
+          const { result, instance, bytes } = await run(meta, {
             signal: me.ac.signal,
             onProgress: (progress) => current() && put({ status: "running", id, height, progress }),
           });
-          if (current()) put({ status: "done", id, height, result, bytes, finishedMs: Date.now() });
+          if (!current()) return;
+          // A file that failed a check may belong to another block, so its values are never shown.
+          if (result.outcome !== "could_not_verify") set({ matrix: { id, instance } });
+          put({ status: "done", id, height, result, bytes, finishedMs: Date.now() });
         } catch (e) {
           const failure = e instanceof VerifyFailure ? e : new VerifyFailure("unexpected", "Unexpected error.", e);
           if (current() && failure.kind !== "cancelled") put({ status: "failed", id, height, failure });
@@ -74,7 +80,7 @@ export function createVerifications(run: VerifyRunner, onReset: (detail: string)
       cancel: stop,
       clear() {
         stop();
-        set({ jobs: {} });
+        set({ jobs: {}, matrix: null });
       },
     };
   });
@@ -91,4 +97,10 @@ useLive.subscribe((s, prev) => {
 export function useVerification(meta: RawQuboMeta | null | undefined): VerificationJob | null {
   const job = useVerifications((s) => (meta ? s.jobs[meta.block_number] : undefined));
   return job && meta && job.id === verificationId(meta) ? job : null;
+}
+
+/** The downloaded matrix for exactly this metadata, or null. */
+export function useMatrix(meta: RawQuboMeta | null | undefined): QuboInstance | null {
+  const m = useVerifications((s) => s.matrix);
+  return m && meta && m.id === verificationId(meta) ? m.instance : null;
 }

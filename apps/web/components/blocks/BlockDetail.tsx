@@ -10,11 +10,12 @@ import { describeError } from "@/lib/live/clients";
 import { formatAmount, formatHeight, formatInteger, formatPercent, shortHash, utc } from "@/lib/format";
 import { EXTERNAL_EXPLORER, externalAddress, externalTx } from "@/lib/network";
 import { PLACEHOLDER_NOTE, type Provenance } from "@/lib/evidence";
-import { Amount, CellGlyph, CopyButton, EvidenceChip, FinalityBadge, Hash, LifecycleSteps, Objective, PlaceholderBadge, Prov, RelativeTime, cx } from "../ui/primitives";
+import { Amount, CellGlyph, CopyButton, EvidenceChip, FinalityBadge, Hash, LifecycleSteps, PlaceholderBadge, Prov, RelativeTime, cx } from "../ui/primitives";
 import { Field, Notice, Panel } from "../ui/layout";
-import { DiagnosticNote, LoadingBlock, Mismatch, Pending, Skeleton, Unavailable, type MismatchItem } from "../ui/states";
+import { DiagnosticNote, LoadingBlock, Mismatch, Pending, Skeleton, Unavailable } from "../ui/states";
 import { VerificationStatus, VerifyPanel } from "../qubo/VerifyPanel";
-import { SolutionMap } from "../ui/SolutionMap";
+import { ProblemFacts } from "../qubo/ProblemFacts";
+import { CHECK_LABEL, mismatchItems } from "./checks";
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -27,26 +28,6 @@ type TabId = (typeof TABS)[number]["id"];
 const P = {
   rpc: (field: string, fetchedMs: number | null, endpoint = "eth_getBlockByNumber"): Provenance => ({ source: "RPC", endpoint, field, evidence: "protocol", fetchedMs }),
   bs: (field: string, fetchedMs: number | null, evidence: Provenance["evidence"] = "observed", note?: string): Provenance => ({ source: "Blockscout (QMS fork)", endpoint: "GET /api/v2/blocks/{n}", field, evidence, fetchedMs, ...(note ? { note } : {}) }),
-  qubo: (field: string, fetchedMs: number | null): Provenance => ({ source: "QUBO service (via this explorer's proxy)", endpoint: "GET /v1/blocks/{h}/qubo", field, evidence: "observed", fetchedMs }),
-};
-
-const CHECK_LABEL: Record<CrossCheck["id"], string> = {
-  hash_blockscout: "Block hash: RPC vs Blockscout",
-  timestamp_blockscout: "Timestamp: RPC vs Blockscout",
-  hash_qubo: "Block hash: RPC vs QUBO service",
-  height_qubo: "Height: RPC vs QUBO service",
-  parent_beacon_root_qubo: "Parent beacon root: RPC vs QUBO service",
-  burnt_fees: "Burnt fees: base fee × gas used vs Blockscout",
-  finality_blockscout: "Finality: RPC finalized tag vs Blockscout",
-};
-const OTHER_SOURCE: Record<CrossCheck["id"], string> = {
-  hash_blockscout: "Blockscout",
-  timestamp_blockscout: "Blockscout",
-  hash_qubo: "QUBO service",
-  height_qubo: "QUBO service",
-  parent_beacon_root_qubo: "QUBO service",
-  burnt_fees: "Blockscout",
-  finality_blockscout: "Blockscout",
 };
 
 // ------------------------------------------------------------ header
@@ -126,12 +107,6 @@ function checkLine(c: CrossCheck) {
       <span className={cx("w-24 text-right", c.result === "mismatch" && c.kind === "hard" ? "text-mismatch" : c.result === "pass" ? "text-text" : "text-muted")}>{res}</span>
     </li>
   );
-}
-
-function mismatchItems(b: PoUWBlock): MismatchItem[] {
-  return b.checks
-    .filter((c) => c.kind === "hard" && c.result === "mismatch")
-    .map((c) => ({ label: CHECK_LABEL[c.id], ours: c.canonical ?? "—", theirs: c.other ?? "—", oursSource: "RPC (canonical)", theirsSource: OTHER_SOURCE[c.id] }));
 }
 
 function OverviewTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
@@ -245,9 +220,9 @@ function MiningTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
         className="xl:col-span-7"
         as="div"
         actions={
-          <span className="inline-flex items-center gap-1.5 text-[13px] text-muted" aria-disabled="true" title="Available with the QUBO Explorer stage">
-            <CellGlyph size={12} /> Open problem (later stage)
-          </span>
+          <Link href={`/qubo/${b.height}`} className="inline-flex items-center gap-1.5 text-[13px]">
+            <CellGlyph size={12} /> Open problem
+          </Link>
         }
       >
         {d.meta.isPending ? (
@@ -255,41 +230,7 @@ function MiningTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
         ) : d.meta.isError ? (
           <Unavailable reason={isQmsDataError(d.meta.error) && d.meta.error.kind === "not_found" ? "No QUBO data for this block" : describeError(d.meta.error)} onRetry={() => void d.meta.refetch()} />
         ) : q ? (
-          <div className="grid gap-6 md:grid-cols-[auto_1fr]">
-            <figure className="flex flex-col gap-2">
-              <SolutionMap bits={q.solution} size={224} label={`Reported solution: ${q.onesCount} of ${q.solutionLength} variables set to 1`} />
-              <figcaption className="text-[12px] text-muted">
-                Solution map, 32 × 32 · <span className="num">{formatInteger(q.onesCount)}</span> ones · <span className="num">{formatInteger(q.solutionLength - q.onesCount)}</span> zeros
-              </figcaption>
-            </figure>
-            <dl className="min-w-0">
-              <Field label="Reported objective">
-                <Prov p={P.qubo("objective_value", d.fetched.qubo)}>
-                  <Objective value={q.objectiveValue} form="full" />
-                </Prov>
-                <span className="ml-1 inline-block align-middle">
-                  <CopyButton value={q.objectiveValue.toString()} label="objective value" />
-                </span>
-              </Field>
-              <Field label="Verification">
-                <VerificationStatus meta={d.meta.data?.raw} />
-              </Field>
-              <Field label="Problem size">
-                <span className="num">
-                  {formatInteger(q.problemSize)} × {formatInteger(q.problemSize)}
-                </span>
-              </Field>
-              <Field label="Instance hash">
-                <Hash value={q.instanceHash} label="instance hash" />
-              </Field>
-              <Field label="Beacon slot">
-                <span className="num">{formatInteger(q.beaconSlot)}</span>
-              </Field>
-              <Field label="Beacon block root">
-                <Hash value={q.beaconBlockRoot} label="beacon block root" />
-              </Field>
-            </dl>
-          </div>
+          <ProblemFacts q={q} fetchedMs={d.fetched.qubo} verification={<VerificationStatus meta={d.meta.data?.raw} />} />
         ) : null}
       </Panel>
       {d.meta.data && q ? (

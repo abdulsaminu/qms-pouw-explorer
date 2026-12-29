@@ -193,10 +193,7 @@ export function CellGlyph({ size = 14 }: { size?: number }) {
   );
 }
 
-/**
- * Height: always a link to the block. The QUBO glyph would link to /qubo/{n};
- * that page arrives with the QUBO Explorer stage, so here it is shown inert.
- */
+/** Height: a link to the block; the glyph beside it links to the block's QUBO problem. */
 export function Height({ h, glyph = false, className }: { h: number; glyph?: boolean | undefined; className?: string | undefined }) {
   return (
     <span className={cx("inline-flex items-center gap-1.5", className)}>
@@ -204,11 +201,9 @@ export function Height({ h, glyph = false, className }: { h: number; glyph?: boo
         {formatHeight(h)}
       </Link>
       {glyph && (
-        <Tip content="QUBO problem page: available in a later stage">
-          <span tabIndex={0} role="img" aria-label={`QUBO problem for block ${formatHeight(h)}, available in a later stage`} className="opacity-70">
-            <CellGlyph size={12} />
-          </span>
-        </Tip>
+        <Link href={`/qubo/${h}`} prefetch={false} title="QUBO problem" aria-label={`QUBO problem for block ${formatHeight(h)}`} className="inline-flex h-6 w-6 items-center justify-center opacity-70 hover:opacity-100">
+          <CellGlyph size={12} />
+        </Link>
       )}
     </span>
   );

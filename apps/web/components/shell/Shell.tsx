@@ -348,11 +348,10 @@ function MobileTabBar() {
         <Home size={20} strokeWidth={1.5} aria-hidden />
         Overview
       </Link>
-      <span aria-disabled="true" className={cx(item, "text-faint")} title={LATER_STAGE}>
+      <Link href="/qubo" aria-current={isActive(pathname, "/qubo") ? "page" : undefined} className={cx(item, isActive(pathname, "/qubo") ? "text-text" : "text-muted", "hover:no-underline")}>
         <CellGlyph size={18} />
         QUBO
-        <span className="sr-only">, {LATER_STAGE.toLowerCase()}</span>
-      </span>
+      </Link>
       <Link href="/blocks" aria-current={isActive(pathname, "/blocks") ? "page" : undefined} className={cx(item, isActive(pathname, "/blocks") ? "text-text" : "text-muted", "hover:no-underline")}>
         <Rows3 size={20} strokeWidth={1.5} aria-hidden />
         Blocks

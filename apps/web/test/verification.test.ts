@@ -160,3 +160,24 @@ describe("verification state", () => {
     expect(store.getState().jobs[1]).toMatchObject({ status: "done" });
   });
 });
+
+describe("the kept matrix", () => {
+  it("belongs to the exact data it came from, one at a time, and is dropped by clear", async () => {
+    const [a, b] = [await metaOf(179940), await metaOf(179949)];
+    const bytes: Record<number, Uint8Array> = { 179940: await file(179940), 179949: await file(179949) };
+    const store = createVerifications((m, o) => verifyBlock(m, deps(() => body(bytes[m.block_number]!), null), o));
+    await store.getState().start(a);
+    expect(store.getState().matrix).toMatchObject({ id: verificationId(a), instance: { n: 1024 } });
+    await store.getState().start(b);
+    expect(store.getState().matrix!.id).toBe(verificationId(b));
+    store.getState().clear();
+    expect(store.getState().matrix).toBeNull();
+  });
+  it("is not kept when the file fails a check", async () => {
+    const wrong = await file(1);
+    const store = createVerifications(runner(deps(() => body(wrong), wrong.length)));
+    await store.getState().start(await metaOf(179940));
+    expect(store.getState().jobs[179940]).toMatchObject({ status: "done", result: { outcome: "could_not_verify" } });
+    expect(store.getState().matrix).toBeNull();
+  });
+});

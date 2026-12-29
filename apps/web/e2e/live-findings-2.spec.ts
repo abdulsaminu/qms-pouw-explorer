@@ -83,9 +83,9 @@ test("finding 5: an out-of-order block keeps its row and fills in", async ({ pag
   await page.goto("/");
   const waiting = page.locator("#stream tbody tr[data-indexing='true']").first();
   await expect(waiting).toBeVisible({ timeout: 60_000 });
-  const h = (await waiting.locator("td:first-child a").innerText()).trim();
+  const h = (await waiting.locator("td:first-child a.num").innerText()).trim();
   // Heights in the stream stay contiguous while the block is missing.
-  const hs = (await page.locator("#stream tbody tr td:first-child a").allInnerTexts()).map((t) => Number(t.replace(/,/g, "")));
+  const hs = (await page.locator("#stream tbody tr td:first-child a.num").allInnerTexts()).map((t) => Number(t.replace(/,/g, "")));
   for (let i = 1; i < hs.length; i++) expect(hs[i - 1]! - hs[i]!).toBe(1);
   // Still with late indexing on: the targeted re-read fills the row once Blockscout has it.
   const row = page.locator("#stream tbody tr", { has: page.getByRole("link", { name: `Block ${h}`, exact: true }) });

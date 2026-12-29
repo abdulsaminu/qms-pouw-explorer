@@ -3,16 +3,10 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { BlockDetail } from "@/components/blocks/BlockDetail";
 import { LoadingBlock } from "@/components/ui/states";
-import { formatHeight } from "@/lib/format";
+import { formatHeight, parseHeight } from "@/lib/format";
 import { prefetchBlock, resolveTag } from "@/lib/serverBlock";
 
 type Params = { params: Promise<{ height: string }> };
-
-function parseHeight(raw: string): number | null {
-  if (!/^\d{1,12}$/.test(raw)) return null;
-  const n = Number(raw);
-  return Number.isSafeInteger(n) ? n : null;
-}
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { height } = await params;
