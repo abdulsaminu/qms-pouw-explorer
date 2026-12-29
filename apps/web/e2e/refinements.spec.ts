@@ -97,7 +97,8 @@ test.describe("D10 — tap-to-open provenance on touch", () => {
 
   test("the placeholder badge explains itself on tap with the approved wording", async ({ page }) => {
     await page.goto("/block/179940?tab=rewards");
-    await page.getByText("Testnet placeholder").first().tap();
+    // The badge is in the server's HTML; it reacts to a tap only once the page's scripts have run.
+    await page.locator("[aria-haspopup='dialog']", { hasText: "Testnet placeholder" }).first().tap();
     await expect(page.getByTestId("tap-popover")).toHaveText(/Testnet 2 reward values are placeholder testing parameters and carry no monetary value\./);
   });
 });
