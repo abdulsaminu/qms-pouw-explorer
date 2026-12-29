@@ -13,8 +13,8 @@ export const NAV: NavItem[] = [
   { label: "QUBO Explorer", href: "/qubo", available: true, key: "q", glyph: true },
   { label: "Blocks", href: "/blocks", available: true, key: "b" },
   { label: "Mining", href: "/network/mining", available: false },
-  { label: "Rewards", href: "/network/rewards", available: false },
-  { label: "Finality", href: "/network/finality", available: false },
+  { label: "Rewards", href: "/network/rewards", available: true },
+  { label: "Finality", href: "/network/finality", available: true },
 ];
 
 export const LATER_STAGE = "Available in a later stage";

@@ -371,7 +371,7 @@ function RewardsTab({ b, d }: { b: PoUWBlock; d: BlockDetailData }) {
               <Amount atto={r.grossAllocation} />
             </Field>
             <Field label="Paid-out allocation" chip={<EvidenceChip kind="analysis" compact />}>
-              <Amount atto={r.paidOut} /> <span className="ml-1 text-[12px] text-muted">net new issuance</span>
+              <Amount atto={r.paidOut} />
             </Field>
           </dl>
           <h3 className="label mt-6 mb-1">Transaction fees</h3>

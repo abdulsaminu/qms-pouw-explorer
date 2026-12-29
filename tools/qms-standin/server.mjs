@@ -16,6 +16,7 @@
  *         unindexed=H: Blockscout answers 404 for block H; ahead=H: Blockscout calls H finalized before the RPC does;
  *         clear=1 removes mismatch, unindexed and ahead;
  *         finstuck=1: the RPC "finalized" tag errors while the head keeps moving;
+ *         safe=ok|ahead|down: the RPC "safe" tag equals finalized, is one block ahead of it, or errors;
  *         gaps=1: Blockscout lists the newest blocks out of order, skipping some heights for ~8 s;
  *         blockscout=hang: Blockscout REST accepts requests and never answers;
  *         wrongobj=H: the reported objective of block H is off by one;
@@ -52,7 +53,7 @@ const REAL_META = Object.fromEntries(
 // ---------------------------------------------------------------- chain model
 const H0 = Number(args.head ?? 180420); // head at start
 const T0 = Math.floor(Date.now() / 1000); // timestamp of H0
-const ctl = { blockscout: "up", qubo: "up", rpc: "up", mismatch: new Set(), unindexed: new Set(), ahead: new Set(), wrongobj: new Set(), instance: "ok", frozen: false, frozenAt: 0, reset: false, finstuck: false, gaps: false };
+const ctl = { blockscout: "up", qubo: "up", rpc: "up", mismatch: new Set(), unindexed: new Set(), ahead: new Set(), wrongobj: new Set(), instance: "ok", frozen: false, frozenAt: 0, reset: false, finstuck: false, gaps: false, safe: "ok" };
 
 const h256 = (s) => "0x" + createHash("sha256").update(s).digest("hex");
 const rnd = (h, salt) => parseInt(createHash("sha256").update(`${salt}:${h}`).digest("hex").slice(0, 8), 16) / 0xffffffff;
@@ -289,7 +290,7 @@ const json = (res, status, body, extra = {}) => {
 function rpc(req) {
   const { id, method, params = [] } = req;
   const ok = (result) => ({ jsonrpc: "2.0", id, result });
-  const tag = (t) => (t === "latest" || t === "pending" ? head() : t === "finalized" || t === "safe" ? finalized() : t === "earliest" ? 0 : Number(BigInt(t)));
+  const tag = (t) => (t === "latest" || t === "pending" ? head() : t === "safe" && ctl.safe === "ahead" ? Math.min(head(), finalized() + 1) : t === "finalized" || t === "safe" ? finalized() : t === "earliest" ? 0 : Number(BigInt(t)));
   switch (method) {
     case "eth_chainId":
       return ok("0x4c18");
@@ -297,6 +298,7 @@ function rpc(req) {
       return ok(hex(head()));
     case "eth_getBlockByNumber":
       if (ctl.finstuck && (params[0] === "finalized" || params[0] === "safe")) return { jsonrpc: "2.0", id, error: { code: -32000, message: "stand-in: finalized tag unavailable" } };
+      if (ctl.safe === "down" && params[0] === "safe") return { jsonrpc: "2.0", id, error: { code: -32000, message: "stand-in: safe tag unavailable" } };
       return ok(rpcBlock(tag(params[0]), !!params[1]));
     case "eth_getBlockByHash": {
       const want = String(params[0]).toLowerCase();
@@ -326,7 +328,7 @@ function route(req, res) {
     return res.end();
   }
   if (p === "/__control") {
-    for (const k of ["blockscout", "qubo", "rpc", "instance"]) if (url.searchParams.has(k)) ctl[k] = url.searchParams.get(k);
+    for (const k of ["blockscout", "qubo", "rpc", "instance", "safe"]) if (url.searchParams.has(k)) ctl[k] = url.searchParams.get(k);
     for (const k of ["mismatch", "unindexed", "ahead", "wrongobj"]) {
       if (url.searchParams.has("clear")) ctl[k].clear();
       if (url.searchParams.has(k)) ctl[k].add(Number(url.searchParams.get(k)));

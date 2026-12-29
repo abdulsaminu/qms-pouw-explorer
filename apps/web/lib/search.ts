@@ -48,6 +48,6 @@ export const PALETTE_PAGES: SearchResult[] = [
   { kind: "page", label: "QUBO Explorer", href: "/qubo", available: true },
   { kind: "page", label: "Verify a QUBO file", href: "/qubo/verify", available: false, note: LATER },
   { kind: "page", label: "Mining", href: "/network/mining", available: false, note: LATER },
-  { kind: "page", label: "Rewards", href: "/network/rewards", available: false, note: LATER },
-  { kind: "page", label: "Finality", href: "/network/finality", available: false, note: LATER },
+  { kind: "page", label: "Rewards", href: "/network/rewards", available: true },
+  { kind: "page", label: "Finality", href: "/network/finality", available: true },
 ];

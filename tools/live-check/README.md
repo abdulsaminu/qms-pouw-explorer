@@ -31,6 +31,14 @@ compares the values shown with the QMS service read directly:
 NODE_USE_ENV_PROXY=1 node tools/live-check/verify.mjs --url http://127.0.0.1:3100 --out $RUN   # writes verify.json and screenshots; add --page qubo to check coefficients too
 ```
 
+Rewards and Finality check: recomputes the Rewards totals from Blockscout over
+the range the page names, and brackets the Finality heights between two direct
+RPC reads.
+
+```sh
+NODE_USE_ENV_PROXY=1 node tools/live-check/network.mjs --url http://127.0.0.1:3100 --out $RUN   # writes network.json and screenshots
+```
+
 Rules: no wallets, keys, transactions or token transfers; do not push or deploy;
 label results LIVE vs SYNTHETIC.
 

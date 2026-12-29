@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { useDepth, useFinalized, useWindowBlocks } from "@/hooks/useNetwork";
 import { useLive } from "@/lib/live/store";
@@ -11,13 +12,18 @@ import { EvidenceChip, PlaceholderBadge, cx } from "../ui/primitives";
 import { LoadingBlock } from "../ui/states";
 import { Sparkline } from "../ui/Sparkline";
 
-function Tile({ label, chip, badge, figure, children, caption, className }: { label: string; chip: Evidence; badge?: ReactNode; figure: ReactNode; children?: ReactNode; caption: ReactNode; className?: string }) {
+function Tile({ label, chip, badge, figure, children, caption, className, href }: { label: string; chip: Evidence; badge?: ReactNode; figure: ReactNode; children?: ReactNode; caption: ReactNode; className?: string; href?: string }) {
   return (
     <section aria-label={label} className={cx("min-w-0 rounded-[6px] border border-line bg-surface p-4", className)}>
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="label">{label}</h3>
         <EvidenceChip kind={chip} compact />
         {badge}
+        {href && (
+          <Link href={href} className="ml-auto text-[12px]" aria-label={`${label}: open the full page`}>
+            More
+          </Link>
+        )}
       </div>
       <div className="mt-2 min-h-[34px]">{figure}</div>
       <div className="mt-2">{children}</div>
@@ -74,6 +80,7 @@ export function NetworkTiles() {
       <Tile
         className="w-[85%] shrink-0 snap-start md:w-auto"
         label="Reward allocation"
+        href="/network/rewards"
         chip="analysis"
         badge={<PlaceholderBadge />}
         figure={
@@ -110,6 +117,7 @@ export function NetworkTiles() {
       <Tile
         className="w-[85%] shrink-0 snap-start md:w-auto"
         label="Finality lag"
+        href="/network/finality"
         chip="analysis"
         figure={
           lags.length >= LAG_MIN_SAMPLES && lagMedian != null ? (

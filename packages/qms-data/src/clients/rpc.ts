@@ -89,6 +89,15 @@ export function createRpcClient(cfg: NetworkConfig, o: RpcClientOptions = {}) {
       const [finalized, head] = await Promise.all([this.finalizedHeight(), this.blockNumber()]);
       return { finalized, head };
     },
+    /**
+     * Head, safe and finalized heights read in one batched HTTP request. A tag
+     * the node does not answer is null; the head must be readable.
+     */
+    async heights(): Promise<{ head: number; safe: number | null; finalized: number | null }> {
+      const tag = (t: "safe" | "finalized") => rawBlock(t).then((b) => normaliseHeader(b).height, () => null);
+      const [head, safe, finalized] = await Promise.all([this.blockNumber(), tag("safe"), tag("finalized")]);
+      return { head, safe, finalized };
+    },
     async safeHeight(): Promise<number> {
       return normaliseHeader(await rawBlock("safe")).height;
     },

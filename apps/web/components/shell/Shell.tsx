@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ChevronDown, Moon, Search, Sun, LayoutGrid, Rows3, Activity, Home } from "lucide-react";
+import { ChevronDown, Moon, Search, Sun, LayoutGrid, Rows3, Activity, Coins, Home } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDepth, useFinalized, useHead, useLatestDifficulty, useStats } from "@/hooks/useNetwork";
 import { DEPTH_NOTE, DEPTH_STALE_NOTE, type Depth } from "@/lib/depth";
@@ -356,11 +356,14 @@ function MobileTabBar() {
         <Rows3 size={20} strokeWidth={1.5} aria-hidden />
         Blocks
       </Link>
-      <span aria-disabled="true" className={cx(item, "text-faint")} title={LATER_STAGE}>
+      <Link href="/network/rewards" aria-current={isActive(pathname, "/network/rewards") ? "page" : undefined} className={cx(item, isActive(pathname, "/network/rewards") ? "text-text" : "text-muted", "hover:no-underline")}>
+        <Coins size={20} strokeWidth={1.5} aria-hidden />
+        Rewards
+      </Link>
+      <Link href="/network/finality" aria-current={isActive(pathname, "/network/finality") ? "page" : undefined} className={cx(item, isActive(pathname, "/network/finality") ? "text-text" : "text-muted", "hover:no-underline")}>
         <Activity size={20} strokeWidth={1.5} aria-hidden />
-        Network
-        <span className="sr-only">, {LATER_STAGE.toLowerCase()}</span>
-      </span>
+        Finality
+      </Link>
       <button type="button" onClick={() => open(true)} className={cx(item, "text-muted")}>
         <Search size={20} strokeWidth={1.5} aria-hidden />
         Search

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSearch } from "@/lib/search";
+import { PALETTE_PAGES, parseSearch } from "@/lib/search";
 
 describe("search resolves by pattern", () => {
   it("integer → block, with the QUBO page as a secondary result", () => {
@@ -19,6 +19,9 @@ describe("search resolves by pattern", () => {
   it("42-character address → external", () => {
     const a = "0x" + "01".repeat(20);
     expect(parseSearch(a)[0]).toMatchObject({ kind: "address", external: true, href: `https://testnet.qmsscan.io/address/${a}` });
+  });
+  it("Rewards and Finality are listed as pages", () => {
+    for (const href of ["/network/rewards", "/network/finality"]) expect(PALETTE_PAGES).toContainEqual(expect.objectContaining({ href, available: true }));
   });
   it("anything else: no guessing", () => {
     expect(parseSearch("hello")[0]!.kind).toBe("none");

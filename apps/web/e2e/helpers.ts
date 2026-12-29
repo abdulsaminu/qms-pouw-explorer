@@ -7,7 +7,7 @@ export async function control(q: string) {
   return (await r.json()) as { head: number; finalized: number };
 }
 export async function resetControls() {
-  await control("blockscout=up&qubo=up&rpc=up&instance=ok&clear=1&reset=0&freeze=0&finstuck=0&gaps=0");
+  await control("blockscout=up&qubo=up&rpc=up&instance=ok&clear=1&reset=0&freeze=0&finstuck=0&gaps=0&safe=ok");
 }
 
 /** WCAG 2.2 AA rules; returns violations for the report. */

@@ -81,6 +81,17 @@ describe("rpc client", () => {
     expect(f.calls.length).toBe(1);
   });
 
+  it("heights reads head, safe and finalized in one HTTP request; an unanswered tag is null", async () => {
+    const m = await rpcMethods();
+    const f = rpcServer({ ...m, eth_getBlockByNumber: ([t]) => m.eth_getBlockByNumber([t === "safe" ? "finalized" : t]) });
+    expect(await createRpcClient(QMS_TESTNET_2, { fetch: f }).heights()).toEqual({ head: 0x2bf12, safe: 179984, finalized: 179984 });
+    expect(f.calls.length).toBe(1);
+    const noSafe = rpcServer({ ...m, eth_getBlockByNumber: ([t]) => (t === "safe" ? null : m.eth_getBlockByNumber([t])) });
+    expect(await createRpcClient(QMS_TESTNET_2, { fetch: noSafe, retries: 0 }).heights()).toEqual({ head: 0x2bf12, safe: null, finalized: 179984 });
+    const down = mockFetch(() => new Response("x", { status: 503 }));
+    expect((await catchErr(createRpcClient(QMS_TESTNET_2, { fetch: down, retries: 0 }).heights())).kind).toBe("http");
+  });
+
   it("detects a network reset (genesis hash changed) and a wrong chain", async () => {
     const m = await rpcMethods();
     const genesis = { ...(m.eth_getBlockByNumber(["0x0"]) as object), hash: "0x" + "ab".repeat(32) };
