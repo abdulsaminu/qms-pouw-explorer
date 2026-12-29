@@ -1,6 +1,6 @@
 # Live integration checks (QMS Testnet 2, read-only)
 
-Requires a session whose network allows `rpc.testnet.qms.finance` and `testnet.qmsscan.io`.
+The machine must be able to reach `rpc.testnet.qms.finance` and `testnet.qmsscan.io`.
 
 ```sh
 pnpm install
@@ -39,8 +39,8 @@ RPC reads.
 NODE_USE_ENV_PROXY=1 node tools/live-check/network.mjs --url http://127.0.0.1:3100 --out $RUN   # writes network.json and screenshots
 ```
 
-Rules: no wallets, keys, transactions or token transfers; do not push or deploy;
-label results LIVE vs SYNTHETIC.
+Rules: no wallets, keys, transactions or token transfers. Always
+label results LIVE or SYNTHETIC.
 
 ## Options
 
