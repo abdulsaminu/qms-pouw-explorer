@@ -43,7 +43,7 @@ All are optional. None is a secret, and the project uses no keys or credentials.
 
 The proxy's limits are kept in each server process, so a host that runs several processes allows more in total. To limit a public site strictly, add a rate rule at the host's firewall.
 
-The browser's own addresses and genesis hash are in `packages/qms-data/src/config.ts`. After a testnet restart, change them there and set `QMS_GENESIS_HASH` only if you use it.
+The browser's own addresses and genesis hash are in `packages/qms-data/src/config.ts`. After a testnet restart, change them there, and update `QMS_GENESIS_HASH` as well if you have set it.
 
 ## Check a deployment
 
