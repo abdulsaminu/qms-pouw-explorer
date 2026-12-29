@@ -40,14 +40,23 @@ async function heights() {
   return { head: Number(by(1)), safe: Number(by(2).number), finalized: Number(by(3).number) };
 }
 
+/** One Blockscout page. The explorer has just read the same pages from this address, so a rate limit (429) is waited out, up to 4 times. */
+async function blockscout(path) {
+  for (let tries = 0; ; tries++) {
+    const r = await fetch(`${API}${path}`);
+    if (r.ok) return r.json();
+    if (r.status !== 429 || tries === 4) throw new Error(`Blockscout answered ${r.status}`);
+    run.rewards.rateLimited = (run.rewards.rateLimited ?? 0) + 1;
+    await new Promise((done) => setTimeout(done, 20_000));
+  }
+}
+
 /** Totals over [from, to], from Blockscout's list pages. */
 async function directTotals(from, to) {
   const t = { count: 0, "New block reward": 0n, "Proof reward": 0n, "Finalization reward": 0n, "Burnt reward": 0n, "Total paid out": 0n, "Total allocated": 0n, "Burnt fees (base fee)": 0n, "Priority fees (tips)": 0n };
   let next = { block_number: to + 1, items_count: 50 };
   for (let page = 0; next && next.block_number > from && page < 15; page++) {
-    const r = await fetch(`${API}/blocks?${new URLSearchParams(next)}`);
-    if (!r.ok) throw new Error(`Blockscout answered ${r.status}`);
-    const j = await r.json();
+    const j = await blockscout(`/blocks?${new URLSearchParams(next)}`);
     for (const b of j.items) {
       if (b.height < from || b.height > to || !b.reward_breakdown) continue;
       const [m, p, f, x] = ["miner", "finalization_proof", "finalization", "burnt"].map((k) => BigInt(b.reward_breakdown[k]));
