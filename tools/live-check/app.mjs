@@ -105,6 +105,15 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH 
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
 
 function instrument(page, tab) {
+  // Loading another page closes the old page's sockets, but Playwright reports no close event for them.
+  // So when a requested navigation of the main frame commits, end the records of the sockets open until then.
+  const openSockets = new Set();
+  let navigating = false;
+  page.on("framenavigated", (f) => {
+    if (f !== page.mainFrame() || !navigating) return; // in-page URL changes keep the document and its sockets
+    navigating = false;
+    for (const end of [...openSockets]) end("page navigated");
+  });
   page.on("request", (r) => {
     let rpcMethod;
     try {
@@ -112,6 +121,7 @@ function instrument(page, tab) {
       rpcMethod = Array.isArray(b) ? b.map((x) => x.method).join(",") : b?.method;
     } catch {}
     const u = new URL(r.url());
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) navigating = true;
     page.__req = (page.__req ?? 0) + 1;
     if (isQmsHost(u.host, STANDIN)) (qmsLog[tab] ??= []).push(Date.now());
     r.__t = Date.now();
@@ -121,7 +131,9 @@ function instrument(page, tab) {
     const res = await r.response().catch(() => null);
     appendFileSync(LOG, JSON.stringify({ ...r.__rec, status: res?.status() ?? null, ms: Date.now() - r.__t }) + "\n");
   });
-  page.on("requestfailed", (r) => appendFileSync(LOG, JSON.stringify({ ...r.__rec, failed: r.failure()?.errorText ?? "failed", ms: Date.now() - r.__t }) + "\n"));
+  page.on("response", (r) => (r.request().__status = r.status()));
+  // A refused answer (429, 5xx) whose body the app does not read also ends as "failed": keep its status.
+  page.on("requestfailed", (r) => appendFileSync(LOG, JSON.stringify({ ...r.__rec, ...(r.__status ? { status: r.__status } : {}), failed: r.failure()?.errorText ?? "failed", ms: Date.now() - r.__t }) + "\n"));
   page.on("websocket", (ws) => {
     wsOpened++;
     const qms = isQmsUrl(ws.url(), STANDIN);
@@ -135,10 +147,13 @@ function instrument(page, tab) {
       const s = String(f.payload);
       if (s.includes("new_block")) event("websocket_new_block", { tab, payload: s.slice(0, 160) });
     });
-    ws.on("close", () => {
+    const end = (reason) => {
+      if (!openSockets.delete(end)) return;
       rec.closed = Date.now();
-      event("websocket_close", { tab, url: ws.url(), qms, frames });
-    });
+      event("websocket_close", { tab, url: ws.url(), qms, frames, reason });
+    };
+    openSockets.add(end);
+    ws.on("close", () => end("closed"));
   });
   page.on("pageerror", (e) => event("pageerror", { tab, message: e.message }));
   page.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && event("console_error", { tab, text: m.text().slice(0, 300) }));

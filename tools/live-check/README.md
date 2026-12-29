@@ -49,6 +49,7 @@ label results LIVE or SYNTHETIC.
 | probe.ts | `--minutes n` | Observation window, 0.5 to 60 (default 6). Anything else is rejected with an error. |
 | probe.ts | `--drain-seconds n` | After the window, how long to wait for observations in progress, 0 to 300 (default 105: the last check is at +90 s). |
 | probe.ts, app.mjs | `--standin` | Run against the local synthetic stand-in (`tools/qms-standin`) to test the scripts. Results are SYNTHETIC. |
+| app.mjs | `--base url` | The explorer to check (default `http://127.0.0.1:3100`). A deployed site works too. |
 | app.mjs | `--negative-control` | Stand-in only. Breaks two expectations on purpose (the follower opens its own WebSocket; the RPC fault is not injected) to show the assertions catch them. Expected to FAIL. |
 | all | `--out dir` | Run directory. |
 
