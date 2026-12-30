@@ -24,6 +24,20 @@ export async function setTheme(page: Page, theme: "dark" | "light") {
   }, theme);
 }
 
+/**
+ * Waits until the page's scripts have taken over the server's HTML. Keys pressed
+ * before that do nothing, which a slow machine makes likely right after goto().
+ */
+export async function interactive(page: Page) {
+  await page.waitForFunction(() => {
+    const h1 = document.querySelector("main h1");
+    const taken = (e: Element) => Object.keys(e).some((k) => k.startsWith("__reactFiber$"));
+    return !!document.documentElement.dataset.pollRole && (!h1 || taken(h1));
+  });
+  // The key listeners are added just after that, on a busy machine up to 0.6 s later. Two idle moments in a row mean that work is done.
+  await page.evaluate(() => new Promise<void>((done) => requestIdleCallback(() => setTimeout(() => requestIdleCallback(() => done()), 100))));
+}
+
 /** Waits until the window backfill (500 blocks) has finished, or `ms` passes. */
 export async function waitForWindow(page: Page, ms = 45_000) {
   await expect(page.getByText(/Last 500 blocks/).first()).toBeVisible({ timeout: ms });

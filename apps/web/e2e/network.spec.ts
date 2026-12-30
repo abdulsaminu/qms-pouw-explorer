@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { axe, control, resetControls, setTheme } from "./helpers";
+import { axe, control, interactive, resetControls, setTheme } from "./helpers";
 
 /** Rewards and Finality pages through the real app. SYNTHETIC: the QMS services are the local stand-in. */
 test.beforeEach(async () => resetControls());
@@ -121,6 +121,7 @@ test("reached from the menu, Overview, search and the phone tab bar", async ({ p
   await page.goto("/");
   await page.getByRole("link", { name: "More about reward allocation" }).click();
   await expect(page).toHaveURL(/\/network\/rewards$/);
+  await interactive(page);
   await page.keyboard.press("Control+k");
   await page.getByRole("option", { name: "Finality" }).click();
   await expect(page).toHaveURL(/\/network\/finality$/);

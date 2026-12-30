@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { axe, control, resetControls, setTheme } from "./helpers";
+import { axe, control, interactive, resetControls, setTheme } from "./helpers";
 
 test.beforeEach(async () => resetControls());
 test.afterAll(async () => resetControls());
@@ -102,6 +102,7 @@ test.describe("Block detail", () => {
     await expect(page.getByText("Cross-checks")).toBeVisible();
     await expect(page.locator("li", { hasText: "Block hash: RPC vs Blockscout" })).toContainText("Agree");
 
+    await interactive(page);
     await page.getByRole("tab", { name: "Mining" }).click();
     await expect(page).toHaveURL(/tab=mining/);
     // Real golden metadata for 179940, through the proxy.
@@ -118,8 +119,11 @@ test.describe("Block detail", () => {
 
     await page.goto("/block/179940?tab=rewards");
     await expect(page.getByRole("tab", { name: "Rewards & withdrawals" })).toHaveAttribute("aria-selected", "true");
+    await interactive(page);
     await page.locator("body").press("ArrowLeft");
     await expect(page).toHaveURL(/\/block\/179939\?tab=rewards/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Block 179,939/);
+    await interactive(page);
     await page.locator("body").press("ArrowRight");
     await expect(page).toHaveURL(/\/block\/179940\?tab=rewards/);
   });
@@ -155,6 +159,7 @@ test.describe("Block detail", () => {
 test.describe("Search and shell", () => {
   test("⌘K palette resolves heights and block hashes", async ({ page }) => {
     await page.goto("/");
+    await interactive(page);
     await page.keyboard.press("Control+k");
     const box = page.getByRole("combobox", { name: "Search" });
     await expect(box).toBeFocused();
@@ -173,6 +178,7 @@ test.describe("Search and shell", () => {
 
   test("g then b goes to Blocks; theme toggle persists", async ({ page }) => {
     await page.goto("/");
+    await interactive(page);
     await page.locator("body").press("g");
     await page.locator("body").press("b");
     await expect(page).toHaveURL(/\/blocks$/);

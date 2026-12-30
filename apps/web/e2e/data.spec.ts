@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { axe, control, resetControls, setTheme } from "./helpers";
+import { axe, control, interactive, resetControls, setTheme } from "./helpers";
 
 test.beforeEach(resetControls);
 test.afterAll(resetControls);
@@ -36,6 +36,7 @@ test("reached from the footer, Overview and search; nothing points to an unbuilt
   await page.getByRole("link", { name: "Where the data comes from, and what is checked" }).click();
   await expect(page).toHaveURL(/\/data$/);
   await page.goto("/");
+  await interactive(page);
   await page.keyboard.press("Control+k");
   await expect(page.locator('[role="option"][aria-disabled="true"]')).toHaveCount(0);
   await page.getByRole("option", { name: "Data sources" }).click();

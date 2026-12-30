@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { resetControls, axe } from "./helpers";
+import { resetControls, axe, interactive } from "./helpers";
 
 test.beforeEach(async () => resetControls());
 
@@ -83,6 +83,7 @@ test.describe("D10 — tap-to-open provenance on touch", () => {
     expect(await page.evaluate(() => matchMedia("(hover: none) and (pointer: coarse)").matches)).toBe(true);
     await expect(page.getByText("Reward allocation").first()).toBeVisible();
     const trigger = page.locator("dd [aria-haspopup='dialog']").first();
+    await interactive(page);
     await trigger.tap();
     const pop = page.getByTestId("tap-popover");
     await expect(pop).toBeVisible();
@@ -98,6 +99,7 @@ test.describe("D10 — tap-to-open provenance on touch", () => {
   test("the placeholder badge explains itself on tap with the approved wording", async ({ page }) => {
     await page.goto("/block/179940?tab=rewards");
     // The badge is in the server's HTML; it reacts to a tap only once the page's scripts have run.
+    await interactive(page);
     await page.locator("[aria-haspopup='dialog']", { hasText: "Testnet placeholder" }).first().tap();
     await expect(page.getByTestId("tap-popover")).toHaveText(/Testnet 2 reward values are placeholder testing parameters and carry no monetary value\./);
   });

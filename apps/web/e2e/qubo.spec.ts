@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { axe, control, resetControls, setTheme } from "./helpers";
+import { axe, control, interactive, resetControls, setTheme } from "./helpers";
 
 /** The QUBO page through the real app and proxy. SYNTHETIC: the QMS services are the local stand-in. */
 test.beforeEach(async () => resetControls());
@@ -61,6 +61,7 @@ test("reached from the menu, search, block rows, Overview and the Mining tab", a
   await expect(page).toHaveURL(/\/qubo\/\d+$/);
   await expect(verify(page)).toBeEnabled();
 
+  await interactive(page);
   await page.keyboard.press("Control+k");
   await page.getByRole("combobox", { name: "Search" }).fill("q179949");
   await page.getByRole("combobox", { name: "Search" }).press("Enter");
