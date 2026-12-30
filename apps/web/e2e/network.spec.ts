@@ -42,14 +42,22 @@ test("the block page no longer calls paid-out rewards net issuance", async ({ pa
   await expect(page.getByText(/issuance/i)).toHaveCount(0);
 });
 
+/** Retry asks the source again. Pressed while the source is still down: once it is back the page recovers by itself and removes the button, perhaps before a click lands. */
+async function retryWhileDown(page: Page, path: string) {
+  const asked = page.waitForRequest((r) => r.url().includes(path), { timeout: 5_000 });
+  await page.getByRole("button", { name: "Retry" }).click();
+  await asked;
+}
+
 test("Rewards during a Blockscout outage: says so, keeps the last figures, recovers", async ({ page }) => {
   await control("blockscout=down");
   await page.goto("/network/rewards");
   await expect(page.getByText(/^Unavailable · Blockscout/)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#distribution")).toHaveCount(0);
+  await retryWhileDown(page, "/api/v2/blocks");
+  await expect(page.getByText(/^Unavailable · Blockscout/)).toBeVisible();
   await control("blockscout=up");
-  await page.getByRole("button", { name: "Retry" }).click();
-  await expect(page.locator("#distribution")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("#distribution")).toBeVisible({ timeout: 30_000 });
   await control("blockscout=down");
   await expect(page.getByText(/figures below are from the last successful read/)).toBeVisible({ timeout: 45_000 });
   await expect(page.locator("#distribution")).toBeVisible();
@@ -88,9 +96,10 @@ test("Finality: when RPC stops, the last heights are marked out of date and dist
   await expect(page.getByText(/The heights below are out of date/)).toBeVisible({ timeout: 60_000 });
   await expect(card(page, "Finalized").locator(".display")).toBeVisible();
   await expect(card(page, "Finalized").getByText(/behind the head|At the head/)).toHaveCount(0);
+  await retryWhileDown(page, "/rpc");
+  await expect(page.getByText(/The heights below are out of date/)).toBeVisible();
   await control("rpc=up");
-  await page.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByText(/The heights below are out of date/)).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByText(/The heights below are out of date/)).toHaveCount(0, { timeout: 30_000 });
 });
 
 test("after a network reset neither page shows data", async ({ page }) => {
